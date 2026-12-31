@@ -49,5 +49,6 @@ jobs:
             upstream/rmxp3ds/build/*.png
             build/*.log
             build/binary-sha256.txt
+            build/input-v10/
           if-no-files-found: ignore
           retention-days: 14

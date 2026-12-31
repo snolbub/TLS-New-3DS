@@ -11,11 +11,13 @@ its own GPL-3.0 license and the nested runtime's GPL-2.0-or-later license.
 
 The v9 compatibility patch was reported to boot the title and begin gameplay
 on actual New 3DS hardware. v10 is included, with timing, font and map probes,
-but awaits hardware verification. Native audio is a confirmed silent stub
-in the pinned baseline. A cloud-compiled paged atlas candidate passes isolated
-VX tile tests, but mixed animated layouts exposed a second shader defect;
-the follow-up correction and Vorbis decoder are experimental. Performance,
-assets, native audio audibility and game save reliability are not certified. No CIA is claimed to be installable.
+but awaits hardware verification. Native audio is a silent stub in the pinned baseline. The combined candidate
+now passes synthetic mixed VX atlas, animation, alpha, save roundtrip and
+WAV/OGG/MP3 playback-position gates in Azahar. A synthetic waveform was
+captured for OGG and MP3; timing gaps remain. The v10 native input double-poll
+fix is tested in Azahar; game-specific wrappers, full-game rendering, original
+asset compatibility, physical hardware audio/performance and CIA installation
+remain unverified.
 
 ## Reproduce the runtime baseline
 

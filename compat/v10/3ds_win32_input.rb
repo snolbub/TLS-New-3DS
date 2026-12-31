@@ -94,8 +94,12 @@ module ThreeDSWin32Input
   # layers, so both see the same button state rather than one frame apart.
   ZERO_STATE = ("\0" * 256).freeze
   @poll_active = false
-  def self.begin_poll
-    native(:native_update)
+  def self.native_update_method?(method)
+    @methods[:native_update] == method
+  end
+
+  def self.begin_poll(refresh_native = true)
+    native(:native_update) if refresh_native
     @poll_active = true
     @logical_snapshot = {}
     @pad_snapshot = nil

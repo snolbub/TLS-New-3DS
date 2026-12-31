@@ -131,10 +131,14 @@ module ThreeDSPlayability
     nil
   end
 
+  def self.prepoll_native?
+    @prepoll_native
+  end
+
   module InputTiming
     def update(*args, &block)
       started = ThreeDSPlayability.now
-      ThreeDSWin32Input.begin_poll
+      ThreeDSWin32Input.begin_poll(ThreeDSPlayability.prepoll_native?)
       result = super
       ThreeDSPlayability.sample
       result
@@ -238,6 +242,10 @@ module ThreeDSPlayability
     self_check
     if defined?(Input)
       @raw_trigger = Input.method(:trigger?) if Input.respond_to?(:trigger?)
+      # Native Input.update itself already polls. Polling it twice consumes
+      # one-frame confirm/cancel/shoulder trigger edges. Only pre-poll when
+      # a separate compatibility update method must read the Win32 state.
+      @prepoll_native = !ThreeDSWin32Input.native_update_method?(Input.method(:update))
       Input.singleton_class.prepend(InputTiming)
     end
     Window_Selectable.prepend(CursorTiming) if defined?(Window_Selectable)

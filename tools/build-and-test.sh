@@ -92,6 +92,16 @@ if [[ "$variant" == *-ogg || "$variant" == both-mp3 ]]; then
 fi
 if [[ "$variant" == both-mp3 ]]; then
   probe audio_mp3 audio-mp3 TLS_MP3 --sd-file /workspaces/tls/build/probe/tone.mp3=rmxp3ds/game/Audio/BGM/tone.mp3
+  # Drive real emulated inputs in an isolated Xvfb display rather than just
+  # testing Ruby cursor functions in isolation.
+  if ! run timeout 180 xvfb-run -a -s "-screen 0 1280x900x24" bash -c '
+    python3 /workspaces/tls/tools/run-input-probe.py \
+      --azahar /opt/tools/azahar/AppRun \
+      --runtime runtime/build-3ds/mkxp/mkxp-z.3dsx \
+      --out /workspaces/tls/build/input-v10 --display "$DISPLAY" --v10
+  ' 2>&1 | tee "$ROOT/build/input-v10.log"; then
+    failed=1
+  fi
 fi
 
 # Smoke script prints result lines with indentation; check explicit markers.

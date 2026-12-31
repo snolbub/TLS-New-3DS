@@ -189,3 +189,58 @@ host atlas geometry and PCM8/PCM16 tests passed. The new targeted both-mp3
 cloud build includes original WAV/Vorbis gates, mixed-map/animation,
 save roundtrip, and MP3 initial seek/BGM/BGS position tests. Native compiled
 MP3 playback is pending. Do not claim CIA or hardware support yet.
+
+## Combined MP3 candidate and input navigation fix
+
+Cloud run https://github.com/snolbub/TLS-New-3DS/actions/runs/53002348554
+on commit 4c8c6708bc331f598640cca692cb1fd960064fb8 completed static and
+both-mp3 successfully. All prior mixed A1–A5/B–E, shadow, overlay, four
+animation phases, priority, alpha, WAV, OGG and synthetic save gates
+passed (gates_exit=0). MP3 initial seek and BGM progression
+0.5097052154195011 -> 1.7612244897959184; BGS 1.178140589569161.
+Artifact 18345652980: ZIP 24,730,434 bytes, CRC valid, ZIP SHA256
+31eef829149fff01d83d5caa24d565f98c6b437e1bc5f6f8a5be492b868aa109.
+Extracted mkxp-z.3dsx 10,987,028 bytes, SHA256 matches build record:
+912e49b9a412d675d96d3918b9706e1caf335ad465eb828e3d475ecf2d58d078.
+
+Local Azahar 2127.1.1 with this exact MP3 binary and isolated synthetic
+DSP1 HLE fixture: position 0.5146031746031746 -> 1.7612244897959184,
+BGS 1.1732426303854875. Captured synthetic PCM from a loopback audio
+monitor: 593949 stereo frames including silence, 337930 nonzero sample
+values, peak magnitude 4573. 27 of 42 active 100ms windows had dominant
+energy (over 50%) around 400–480 Hz; 35 exceeded 20%, best peaked at
+440 Hz. Emulator logged Cubeb Audio Stream Started. This demonstrates
+actual MP3 output in Azahar, not smooth device audio or original-game
+soundtrack playback. Waveform/capture and fake DSP container not committed.
+
+Input regression on isolated Azahar with no game data: emulated D-pad
+and Circle Pad plus confirm/cancel/shoulder, all 12 raw triggers passed,
+but irregular raw repeats (18 DOWN events across two short holds on one
+run). Unmodified v10 adapter completed with only 9/12 trigger events
+(C, B and L missed); one earlier attempt aborted with ENOTSOCK during
+repeated file opens in the *test harness*, then an append-only log fixed
+that flake. Root cause for native Input.update: the adapter pre-polled
+native Input.update and called it again via super, swallowing some
+single-frame edges. Fixed by comparing the captured native update method
+before installing the adapter; pre-poll remains for separate Win32
+compatibility update wrappers. This change is deliberately narrow;
+game-specific overrides have not been verified.
+
+Fixed v10 first passed all 12 triggers on the Vorbis build. Repeated
+using the exact combined MP3 build with the repository's new
+tools/run-input-probe.py and tests/rgss3/input_navigation.rb:
+12/12 triggers, all corresponding press/release and dir4 codes correct,
+two long DOWN holds each repeated (six DOWN events total), zero
+duplicate cursor repeats after a second query in the same frame, 450
+frames completed. Host checker, Python compile, shell syntax, v10
+installer validation passed. Native Ruby executed the updated source
+in Azahar; standalone host Ruby unavailable this turn. Added targeted
+both-mp3 CI input gate with Xvfb, pending cloud verification.
+Reproduce on a Linux machine with Azahar, Xvfb and libXtst:
+```sh
+xvfb-run -a bash -c 'python3 tools/run-input-probe.py --azahar /path/to/AppRun --runtime /path/to/mkxp-z.3dsx --out build/input-v10 --display "$DISPLAY" --v10'
+```
+Do not point this tool at a shared desktop. Next: inspect new input CI,
+test audio fades/loop boundaries and underruns, save across restart,
+profile mixed maps, and validate real hardware before CIA release.
+No game assets or saves included; no hardware FPS or installation claims.

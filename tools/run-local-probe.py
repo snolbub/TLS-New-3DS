@@ -25,12 +25,15 @@ P.add_argument("--text-font-scale",type=float,default=1.08,help="Test-only text 
 P.add_argument("--text-font-hinting",type=int,choices=(0,1,2,3),default=0,help="Test-only SDL_ttf hinting mode")
 P.add_argument("--screenshot", action="store_true", help="Capture disposable X11 display after each completed probe")
 P.add_argument("--games-folder", action="store_true", help="Test a single named installation under rmxp3ds/games")
+P.add_argument("--transition-scaled", action="store_true", help="Exercise map transition using the scaled v10 render profile")
 P.add_argument("--timeout", type=int, default=120)
 P.add_argument("--require-native", action="store_true", help="Fail if native tile/audio capabilities fail")
-P.add_argument("--only", action="append", choices=["probe.rb","diagnostic.rb","atlas_pages.rb","save_roundtrip.rb","atlas_extended.rb","atlas_animation.rb","audio_formats.rb","audio_mp3.rb","audio_lifecycle.rb","atlas_stress.rb","audio_interruption.rb","audio_continuity.rb","text_readability.rb","asset_resolution.rb"], help="Run selected probes in suite order; repeat to select multiple")
+P.add_argument("--only", action="append", choices=["probe.rb","diagnostic.rb","atlas_pages.rb","save_roundtrip.rb","atlas_extended.rb","atlas_animation.rb","audio_formats.rb","audio_mp3.rb","audio_lifecycle.rb","atlas_stress.rb","audio_interruption.rb","audio_continuity.rb","text_readability.rb","asset_resolution.rb","map_transition.rb"], help="Run selected probes in suite order; repeat to select multiple")
 P.add_argument("--hle-dsp-fixture", action="store_true", help="Use generated non-executable DSP1 test container in isolated Azahar HLE SD only")
 ARGS = P.parse_args()
 selected=set(ARGS.only or [])
+if ARGS.transition_scaled and selected!={"map_transition.rb"}:
+    P.error("--transition-scaled requires --only map_transition.rb")
 if ARGS.install_test_cia and (not selected or ARGS.runtime.suffix.lower()!=".cia"):
     P.error("--install-test-cia requires a CIA and explicit --only probes")
 if not 0.8<=ARGS.text_font_scale<=1.5:
@@ -82,6 +85,7 @@ with tempfile.TemporaryDirectory(prefix="tls-azahar-") as work:
            ("text_readability.rb","text-readability.txt","TLS_TEXT COMPLETE",[f"TLS_TEXT_{tag} PASS" for tag in ("FONT","TITLE","PROMPT","MENU","SMALL")],True)]
     cases.append(("asset_resolution.rb","asset-resolution.txt","TLS_ASSET COMPLETE",
                   ["TLS_ASSET_CASE PASS","TLS_ASSET_MISSING PASS","TLS_ASSET_RETRY PASS"],False))
+    cases.append(("map_transition.rb","map-transition.txt","TLS_TRANSITION COMPLETE", [f"TLS_TRANSITION_{tag} PASS" for tag in ("TITLE","MAP","FADE","VIEWPORT","DARK_UI","DARK_WINDOW","RESTORE")],False))
     save_hash=None
     executed=set()
     for script,result,sentinel,expects,hires in cases:
@@ -96,6 +100,10 @@ with tempfile.TemporaryDirectory(prefix="tls-azahar-") as work:
         executed.add(script)
         config=json.loads((ROOT/"tests/rgss3/mkxp.json").read_text())
         config.update(customScript=script,enableHires=hires)
+        if script=="map_transition.rb" and ARGS.transition_scaled:
+            profile=json.loads((ROOT/"compat/v10/mkxp.json").read_text())
+            for key in ("enableHires","framebufferScalingFactor","frameSkip","smoothScaling","smoothScalingDown"):
+                config[key]=profile[key]
         if script=="text_readability.rb":
             config.update(fontScale=ARGS.text_font_scale,fontHinting=ARGS.text_font_hinting,smoothScaling=0,smoothScalingDown=1)
         if script=="asset_resolution.rb":

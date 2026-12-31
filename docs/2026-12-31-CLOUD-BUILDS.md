@@ -102,3 +102,18 @@ mixed-map and Vorbis patch without the HLE fixture. The following branch
 adds the validated fixture for automated HLE position tests and targets
 combined and combined-OGG variants, allowing the previous mixed-map run to
 finish. The fixture and private game data are not distributed with artifacts.
+
+### Confirmed isolated combined build
+
+Downloaded first matrix combined artifact 18342712867. ZIP CRC validated and
+binary SHA-256 matches cloud: 1c56468af81fab81a35dde6e2922f735b16b837f6c42fcdeb27fda1dec885dcf.
+The first local attempt failed because of a stale Xorg display lock; retry on
+a fresh display with the HLE DSP fixture passed **both** original capability
+gates: TLS_TILE PASS RGB [255,20,20] and TLS_AUDIO PASS 0 -> 1.622993 s.
+This validates the isolated simultaneous tile and PCM position tests, not
+mixed animated maps, soundtrack playback, or physical hardware.
+
+Latest source on development/hle-validation, commit
+1241d935bbf27658fdcc0bce9a1ca97b449c6c08. Cloud run:
+https://github.com/snolbub/TLS-New-3DS/actions/runs/52998614532 .
+Static validation passed; combined and combined-OGG builds in progress.

@@ -1,0 +1,321 @@
+diff --git a/3ds/CMakeLists.txt b/3ds/CMakeLists.txt
+index ac49b90..8f731c9 100644
+--- a/3ds/CMakeLists.txt
++++ b/3ds/CMakeLists.txt
+@@ -134,6 +134,21 @@ target_link_libraries(mkxp-z PRIVATE
+   ${PHYSFS_STATIC_LDFLAGS} png16 jpeg ${FREETYPE_STATIC_LDFLAGS} iconv z m citro3d
+   -Wl,--end-group)
+ 
++# Optional fixed-point Ogg Vorbis portlib. Wave playback remains available if
++# the pinned devkitARM image does not ship Tremor. CI must not count omission
++# as a Vorbis pass: the explicit OGG capability probe runs when enabled.
++find_path(TLS_TREMOR_INCLUDE_DIR tremor/ivorbisfile.h HINTS "$ENV{DEVKITPRO}/portlibs/3ds/include")
++find_library(TLS_TREMOR_LIBRARY vorbisidec HINTS "$ENV{DEVKITPRO}/portlibs/3ds/lib")
++find_library(TLS_OGG_LIBRARY ogg HINTS "$ENV{DEVKITPRO}/portlibs/3ds/lib")
++if(TLS_TREMOR_INCLUDE_DIR AND TLS_TREMOR_LIBRARY AND TLS_OGG_LIBRARY)
++  target_compile_definitions(mkxp-z PRIVATE TLS_HAVE_VORBIS)
++  target_include_directories(mkxp-z SYSTEM PRIVATE "${TLS_TREMOR_INCLUDE_DIR}")
++  target_link_libraries(mkxp-z PRIVATE "${TLS_TREMOR_LIBRARY}" "${TLS_OGG_LIBRARY}" m)
++  message(STATUS "TLS native Vorbis enabled")
++else()
++  message(WARNING "TLS native Vorbis unavailable; PCM WAV only")
++endif()
++
+ ctr_generate_smdh(mkxp-z.smdh
+   NAME "mkxp-z-3ds"
+   DESCRIPTION "RPG Maker XP runtime (mkxp-z)"
+diff --git a/3ds/platform/audio3ds.cpp b/3ds/platform/audio3ds.cpp
+index 6f9cc89..b39005f 100644
+--- a/3ds/platform/audio3ds.cpp
++++ b/3ds/platform/audio3ds.cpp
+@@ -1,8 +1,8 @@
+ // SPDX-License-Identifier: GPL-2.0-or-later
+ // Native NDSP streamed PCM WAV stage for mkxp-z-3ds.
+-// Compressed formats are deliberately rejected until decoders are integrated.
++// Uses a format-neutral stream decoder for PCM WAV and available Vorbis portlibs.
+ #include "audio.h"
+-#include "pcmwave.h"
++#include "streamdecoder.h"
+ #include "sharedstate.h"
+ #include "filesystem.h"
+ #include <3ds.h>
+@@ -24,13 +24,15 @@ struct RWSource : TLSAudio::Source {
+     bool seek(uint64_t offset) override {return offset<=INT64_MAX && SDL_RWseek(&ops,offset,RW_SEEK_SET)==static_cast<Sint64>(offset);}
+     uint64_t size() const override {auto n=SDL_RWsize(const_cast<SDL_RWops*>(&ops));return n<0?0:static_cast<uint64_t>(n);}
+ };
+-struct OpenWav : FileSystem::OpenHandler {
++struct OpenAudio : FileSystem::OpenHandler {
+     std::unique_ptr<RWSource> source;
+-    TLSAudio::Wave wave;
++    std::unique_ptr<TLSAudio::StreamDecoder> stream;
+     bool tryRead(SDL_RWops &ops,const char *) override {
+         auto candidate=std::unique_ptr<RWSource>(new RWSource);
+         candidate->ops=ops;candidate->owned=true;
+-        if(!wave.open(*candidate)) return false;
++        auto decoder=std::unique_ptr<TLSAudio::StreamDecoder>(new TLSAudio::StreamDecoder);
++        if(!decoder->open(*candidate)) return false;
++        stream=std::move(decoder);
+         source=std::move(candidate);return true;
+     }
+ };
+@@ -41,7 +43,7 @@ struct Buffer {
+ };
+ struct Voice {
+     std::unique_ptr<RWSource> source;
+-    TLSAudio::Wave wave;
++    std::unique_ptr<TLSAudio::StreamDecoder> stream;
+     Buffer slots[Slots];
+     int volume=100,pitch=100;
+     bool active=false,loop=false;
+@@ -99,7 +101,7 @@ struct AudioPrivate {
+         if(!initialized)return;
+         auto &v=voices[i];
+         ndspChnWaveBufClear(i);ndspChnReset(i);
+-        v.active=false;v.source.reset();v.wave=TLSAudio::Wave();v.fadeEnd=0;
++        v.active=false;v.stream.reset();v.source.reset();v.fadeEnd=0;
+         for(auto &b:v.slots)b.buf=ndspWaveBuf{};
+     }
+     void pump(int i){
+@@ -113,43 +115,43 @@ struct AudioPrivate {
+         for(auto &b:v.slots){
+             auto status=b.buf.status;
+             if(status==NDSP_WBUF_QUEUED || status==NDSP_WBUF_PLAYING){outstanding=true;continue;}
+-            b.first=v.wave.position();
+-            if(b.first==v.wave.totalFrames() && v.loop)b.first=0;
+-            const size_t n=v.wave.read(b.data,Frames,v.loop);
++            b.first=v.stream->position();
++            if(b.first==v.stream->totalFrames() && v.loop)b.first=0;
++            const size_t n=v.stream->read(b.data,Frames,v.loop);
+             if(!n)continue;
+             b.buf=ndspWaveBuf{};
+             b.buf.data_vaddr=b.data;b.buf.nsamples=n;b.buf.looping=false;
+-            DSP_FlushDataCache(b.data,n*v.wave.channels()*sizeof(int16_t));
++            DSP_FlushDataCache(b.data,n*v.stream->channels()*sizeof(int16_t));
+             ndspChnWaveBufAdd(i,&b.buf);outstanding=true;
+         }
+         if(!outstanding)stop(i);
+     }
+     void play(int i,const char* name,int volume,int pitch,double pos,bool loop){
+         if(!ready || !name || !*name)return;
+-        OpenWav opener;
++        OpenAudio opener;
+         try{shState->fileSystem().openRead(opener,name);}
+-        catch(...){std::fprintf(stderr,"TLS audio: cannot open PCM WAV source\n");return;}
+-        if(!opener.source){std::fprintf(stderr,"TLS audio: unsupported source (PCM8/PCM16 WAV required)\n");return;}
++        catch(...){std::fprintf(stderr,"TLS audio: cannot open audio source\n");return;}
++        if(!opener.source){std::fprintf(stderr,"TLS audio: unsupported audio source (WAV/Vorbis supported when available)\n");return;}
+         auto &v=voices[i];
+         if(!std::isfinite(pos)||pos<0)pos=0;
+-        const double frame=pos*opener.wave.rate();
+-        const uint64_t first=frame>=opener.wave.totalFrames()?0:static_cast<uint64_t>(frame);
+-        if(!opener.wave.seek(first))return;
+-        stop(i);v.source=std::move(opener.source);v.wave=opener.wave;
++        const double frame=pos*opener.stream->rate();
++        const uint64_t first=frame>=opener.stream->totalFrames()?0:static_cast<uint64_t>(frame);
++        if(!opener.stream->seek(first))return;
++        stop(i);v.source=std::move(opener.source);v.stream=std::move(opener.stream);
+         v.volume=clampVolume(volume);v.pitch=std::max(50,std::min(150,pitch));
+         v.active=true;v.loop=loop;
+-        ndspChnSetFormat(i,v.wave.channels()==1?NDSP_FORMAT_MONO_PCM16:NDSP_FORMAT_STEREO_PCM16);
++        ndspChnSetFormat(i,v.stream->channels()==1?NDSP_FORMAT_MONO_PCM16:NDSP_FORMAT_STEREO_PCM16);
+         ndspChnSetInterp(i,NDSP_INTERP_LINEAR);
+-        ndspChnSetRate(i,v.wave.rate()*v.pitch/100.f);mix(i);
++        ndspChnSetRate(i,v.stream->rate()*v.pitch/100.f);mix(i);
+         pump(i);
+     }
+     double pos(int i){
+-        auto &v=voices[i];if(!v.active||!v.wave.rate())return 0;
++        auto &v=voices[i];if(!v.active||!v.stream->rate())return 0;
+         const u16 seq=ndspChnGetWaveBufSeq(i);
+         for(auto &b:v.slots)if(b.buf.status==NDSP_WBUF_PLAYING && b.buf.sequence_id==seq) {
+             const auto frame=b.first+std::min<uint64_t>(ndspChnGetSamplePos(i),b.buf.nsamples);
+-            const auto total=v.wave.totalFrames();
+-            return double(v.loop?frame%total:std::min(frame,total))/v.wave.rate();
++            const auto total=v.stream->totalFrames();
++            return double(v.loop?frame%total:std::min(frame,total))/v.stream->rate();
+         }
+         // No fabricated advancement while waiting for DSP to start.
+         return 0;
+diff --git a/3ds/platform/streamdecoder.h b/3ds/platform/streamdecoder.h
+new file mode 100644
+index 0000000..42b58fe
+--- /dev/null
++++ b/3ds/platform/streamdecoder.h
+@@ -0,0 +1,177 @@
++// SPDX-License-Identifier: GPL-2.0-or-later
++// Format-neutral PCM16 stream; the Vorbis implementation uses callbacks on
++// the runtime's existing asset filesystem (no full-file allocation).
++#pragma once
++#include "pcmwave.h"
++#include <climits>
++#include <cstdio>
++#ifdef TLS_HAVE_VORBIS
++#ifdef __3DS__
++#include <tremor/ivorbisfile.h>
++#else
++#define OV_EXCLUDE_STATIC_CALLBACKS
++#include <vorbis/vorbisfile.h>
++#endif
++#endif
++namespace TLSAudio {
++#ifdef TLS_HAVE_VORBIS
++class Vorbis {
++    Source *src=nullptr;
++    uint64_t offset=0,frames=0,cursor=0;
++    unsigned hz=0,chans=0;
++    OggVorbis_File vf{};
++    bool opened=false;
++    static size_t readCb(void *dst,size_t size,size_t count,void *opaque) {
++        auto &self=*static_cast<Vorbis*>(opaque);
++        if(!size || count>SIZE_MAX/size)return 0;
++        const size_t got=self.src->read(dst,size*count);
++        self.offset+=got;
++        return got/size;
++    }
++    static int seekCb(void *opaque,ogg_int64_t off,int whence) {
++        auto &self=*static_cast<Vorbis*>(opaque);
++        uint64_t base=0;
++        if(whence==SEEK_CUR)base=self.offset;
++        else if(whence==SEEK_END)base=self.src->size();
++        else if(whence!=SEEK_SET)return -1;
++        uint64_t dest;
++        if(off<0){
++            const uint64_t n=static_cast<uint64_t>(-(off+1))+1;
++            if(n>base)return -1;
++            dest=base-n;
++        }else{
++            if(static_cast<uint64_t>(off)>UINT64_MAX-base)return -1;
++            dest=base+static_cast<uint64_t>(off);
++        }
++        if(dest>self.src->size() || !self.src->seek(dest))return -1;
++        self.offset=dest;return 0;
++    }
++    static long tellCb(void *opaque) {
++        auto &self=*static_cast<Vorbis*>(opaque);
++        return self.offset>LONG_MAX?-1:static_cast<long>(self.offset);
++    }
++public:
++    Vorbis()=default;
++    Vorbis(const Vorbis&)=delete;
++    Vorbis& operator=(const Vorbis&)=delete;
++    ~Vorbis(){close();}
++    void close(){
++        if(opened)ov_clear(&vf);
++        opened=false;src=nullptr;offset=frames=cursor=0;hz=chans=0;
++    }
++    bool open(Source &s){
++        close();
++        if(s.size()>LONG_MAX || !s.seek(0))return false;
++        src=&s;
++        ov_callbacks cb{readCb,seekCb,nullptr,tellCb};
++        if(ov_open_callbacks(this,&vf,nullptr,0,cb)!=0){src=nullptr;return false;}
++        opened=true;
++        const auto *info=ov_info(&vf,0);
++        const auto total=ov_pcm_total(&vf,-1);
++        if(!info || total<=0 || (info->channels!=1 && info->channels!=2) ||
++            info->rate<4000 || info->rate>96000){close();return false;}
++        hz=static_cast<unsigned>(info->rate);chans=static_cast<unsigned>(info->channels);
++        // NDSP channel format must remain constant even for chained OGG streams.
++        const long links=ov_streams(&vf);
++        if(links<1 || links>4096){close();return false;}
++        for(int i=1;i<links;++i){
++            const auto *next=ov_info(&vf,i);
++            if(!next || next->channels!=static_cast<int>(chans) ||
++               next->rate!=static_cast<long>(hz)){close();return false;}
++        }
++        frames=static_cast<uint64_t>(total);
++        if(!seek(0)){close();return false;}
++        return true;
++    }
++    unsigned channels()const{return chans;}
++    unsigned rate()const{return hz;}
++    uint64_t totalFrames()const{return frames;}
++    uint64_t position()const{return cursor;}
++    bool seek(uint64_t frame){
++        if(!opened || frame>frames || ov_pcm_seek(&vf,static_cast<ogg_int64_t>(frame))!=0)return false;
++        cursor=frame;return true;
++    }
++    size_t read(int16_t *out,size_t wanted,bool loop){
++        if(!opened || !out || wanted>SIZE_MAX/(chans*2))return 0;
++        size_t done=0;unsigned holes=0;
++        while(done<wanted){
++            if(cursor>=frames && (!loop || !seek(0)))break;
++            const uint64_t maxFrames=static_cast<uint64_t>(INT_MAX)/(chans*2);
++            const uint64_t count=std::min<uint64_t>(wanted-done,std::min(frames-cursor,maxFrames));
++            if(!count)break;
++            int bitstream=0;
++            const int bytes=static_cast<int>(count*chans*2);
++            char *target=reinterpret_cast<char*>(out+done*chans);
++#ifdef __3DS__
++            const long got=ov_read(&vf,target,bytes,&bitstream);
++#else
++            const long got=ov_read(&vf,target,bytes,0,2,1,&bitstream);
++#endif
++            if(got==OV_HOLE && ++holes<=8)continue;
++            if(got<=0 || got>bytes || got%(chans*2))break;
++            holes=0;const size_t n=static_cast<size_t>(got)/(chans*2);
++            done+=n;
++            auto pos=ov_pcm_tell(&vf);
++            cursor=pos>=0?std::min<uint64_t>(pos,frames):std::min<uint64_t>(cursor+n,frames);
++        }
++        return done;
++    }
++};
++#endif
++class StreamDecoder {
++    Wave wav;
++#ifdef TLS_HAVE_VORBIS
++    Vorbis vorbis;
++#endif
++    enum class Kind {None,Wav,Vorbis};
++    Kind kind=Kind::None;
++public:
++    bool open(Source &s){
++        kind=Kind::None;
++#ifdef TLS_HAVE_VORBIS
++        vorbis.close();
++#endif
++        if(wav.open(s)){kind=Kind::Wav;return true;}
++#ifdef TLS_HAVE_VORBIS
++        if(vorbis.open(s)){kind=Kind::Vorbis;return true;}
++#endif
++        return false;
++    }
++    unsigned channels()const{
++#ifdef TLS_HAVE_VORBIS
++        if(kind==Kind::Vorbis)return vorbis.channels();
++#endif
++        return kind==Kind::Wav?wav.channels():0;
++    }
++    unsigned rate()const{
++#ifdef TLS_HAVE_VORBIS
++        if(kind==Kind::Vorbis)return vorbis.rate();
++#endif
++        return kind==Kind::Wav?wav.rate():0;
++    }
++    uint64_t totalFrames()const{
++#ifdef TLS_HAVE_VORBIS
++        if(kind==Kind::Vorbis)return vorbis.totalFrames();
++#endif
++        return kind==Kind::Wav?wav.totalFrames():0;
++    }
++    uint64_t position()const{
++#ifdef TLS_HAVE_VORBIS
++        if(kind==Kind::Vorbis)return vorbis.position();
++#endif
++        return kind==Kind::Wav?wav.position():0;
++    }
++    bool seek(uint64_t frame){
++#ifdef TLS_HAVE_VORBIS
++        if(kind==Kind::Vorbis)return vorbis.seek(frame);
++#endif
++        return kind==Kind::Wav && wav.seek(frame);
++    }
++    size_t read(int16_t *out,size_t wanted,bool loop){
++#ifdef TLS_HAVE_VORBIS
++        if(kind==Kind::Vorbis)return vorbis.read(out,wanted,loop);
++#endif
++        return kind==Kind::Wav?wav.read(out,wanted,loop):0;
++    }
++};
++}

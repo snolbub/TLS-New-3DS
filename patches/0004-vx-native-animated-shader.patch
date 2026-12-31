@@ -1,0 +1,86 @@
+diff --git a/3ds/display/gl3ds.cpp b/3ds/display/gl3ds.cpp
+index ff8c428..aa988ff 100644
+--- a/3ds/display/gl3ds.cpp
++++ b/3ds/display/gl3ds.cpp
+@@ -26,6 +26,7 @@
+ // - Deletions are deferred until the GPU has finished every frame that may use the objects.
+ #include "gl-fun.h"
+ #include "gl3ds.h"
++#include "vxanimate3ds.h"
+ #include "frameprofile.h"
+ 
+ #include <3ds.h>
+@@ -53,6 +54,7 @@ SHADER_SRC(simpleColor_vert)
+ SHADER_SRC(sprite_vert)
+ SHADER_SRC(minimal_vert)
+ SHADER_SRC(tilemap_vert)
++SHADER_SRC(tilemapvx_vert)
+ SHADER_SRC(simpleMatrix_vert)
+ SHADER_SRC(simple_frag)
+ SHADER_SRC(simpleColor_frag)
+@@ -126,7 +128,7 @@ struct VertexArray {
+ 	GLuint elementBuffer = 0;
+ };
+ 
+-enum class VertKind { Unknown, Simple, SimpleColor, Sprite, Minimal, Tilemap, SimpleMatrix };
++enum class VertKind { Unknown, Simple, SimpleColor, Sprite, Minimal, Tilemap, TilemapVX, SimpleMatrix };
+ enum class FragKind { Unknown, Simple, SimpleColor, SimpleAlpha, SimpleAlphaUni, FlatColor, Sprite, Tilemap, FlashMap, Blit, Plane, TransSimple, Trans, Gray };
+ 
+ struct ShaderObj {
+@@ -865,8 +867,8 @@ const float XFORM_IDENTITY[16] = {1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1
+ struct Xform {
+ 	const float *proj = XFORM_IDENTITY, *model = nullptr, *texSizeInv = nullptr, *subRect = nullptr;
+ 	float tx = 0, ty = 0;
+-	bool screen = false, tilemap = false, blit = false;
+-	const float *aniIndex = nullptr, *atFrames = nullptr; // tilemap.vert autotile animation
++	bool screen = false, tilemap = false, tilemapVX = false, blit = false;
++	const float *aniIndex = nullptr, *atFrames = nullptr, *aniOffset = nullptr; // tilemap.vert autotile animation
+ 	AttribSource pos, tc, color;
+ 	float scaleU[3] = {1, 1, 1}, scaleV[3] = {1, 1, 1}; // logical -> padded texture per unit
+ };
+@@ -879,10 +881,12 @@ Xform makeXform(const Program *prog, const VertexArray &va, bool screen, Tex *co
+ 	          : prog->vert == VertKind::SimpleMatrix ? prog->get("matrix")
+ 	                                                 : nullptr;
+ 	const float *translation = prog->get("translation");
+-	if (translation && (prog->vert == VertKind::Simple || prog->vert == VertKind::SimpleColor || prog->vert == VertKind::Tilemap))
++	if (translation && (prog->vert == VertKind::Simple || prog->vert == VertKind::SimpleColor || prog->vert == VertKind::Tilemap || prog->vert == VertKind::TilemapVX))
+ 		x.tx = translation[0], x.ty = translation[1];
+ 	x.screen = screen;
+ 	x.tilemap = prog->vert == VertKind::Tilemap;
++	x.tilemapVX = prog->vert == VertKind::TilemapVX;
++	if (x.tilemapVX) x.aniOffset = prog->get("aniOffset");
+ 	if (x.tilemap) {
+ 		x.aniIndex = prog->get("aniIndex");
+ 		x.atFrames = prog->get("atFrames");
+@@ -945,6 +949,7 @@ void transformVertex(const Xform &x, size_t vi, CpuVtx &cv) {
+ 	v.pos[3] = clip[3];
+ 	float u = t ? t[0] : 0, w = t ? t[1] : 0;
+ 	if (x.tilemap) tilemapAnimate(x, u, w);
++	if (x.tilemapVX && x.aniOffset) VXAnimate3DS::apply(u, w, x.aniOffset[0], x.aniOffset[1]);
+ 	if (x.texSizeInv) {
+ 		u *= x.texSizeInv[0];
+ 		w *= x.texSizeInv[1];
+@@ -1426,6 +1431,7 @@ void APIENTRY linkProgram(GLuint p) {
+ 		else if (src == mkxp_shader_sprite_vert) prog.vert = VertKind::Sprite;
+ 		else if (src == mkxp_shader_minimal_vert) prog.vert = VertKind::Minimal;
+ 		else if (src == mkxp_shader_tilemap_vert) prog.vert = VertKind::Tilemap;
++		else if (src == mkxp_shader_tilemapvx_vert) prog.vert = VertKind::TilemapVX;
+ 		else if (src == mkxp_shader_simpleMatrix_vert) prog.vert = VertKind::SimpleMatrix;
+ 		else if (src == mkxp_shader_simple_frag) prog.frag = FragKind::Simple;
+ 		else if (src == mkxp_shader_simpleColor_frag) prog.frag = FragKind::SimpleColor;
+diff --git a/3ds/display/vxanimate3ds.h b/3ds/display/vxanimate3ds.h
+new file mode 100644
+index 0000000..e0b4ebc
+--- /dev/null
++++ b/3ds/display/vxanimate3ds.h
+@@ -0,0 +1,10 @@
++// SPDX-License-Identifier: GPL-2.0-or-later
++// CPU implementation of the upstream tilemapvx.vert animation coordinates.
++#pragma once
++namespace VXAnimate3DS {
++inline void apply(float &u,float &v,float horizontal,float vertical) {
++    if(u<=9.f*32.f && v<=12.f*32.f) u+=horizontal;
++    // The GLSL uses the already adjusted x coordinate for this predicate.
++    if(u>=12.f*32.f && u<=16.f*32.f && v<=12.f*32.f) v+=vertical;
++}
++}

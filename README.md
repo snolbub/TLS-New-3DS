@@ -12,8 +12,10 @@ its own GPL-3.0 license and the nested runtime's GPL-2.0-or-later license.
 The v9 compatibility patch was reported to boot the title and begin gameplay
 on actual New 3DS hardware. v10 is included, with timing, font and map probes,
 but awaits hardware verification. Native audio is a confirmed silent stub
-in the pinned runtime. VX Ace tiles, performance, assets and save reliability
-are not yet certified. No CIA is claimed to be installable.
+in the pinned baseline. A cloud-compiled paged atlas candidate passes isolated
+VX tile tests, but mixed animated layouts exposed a second shader defect;
+the follow-up correction and Vorbis decoder are experimental. Performance,
+assets, native audio audibility and game save reliability are not certified. No CIA is claimed to be installable.
 
 ## Reproduce the runtime baseline
 
@@ -30,8 +32,8 @@ If using the source-only ZIP rather than a Git clone, run the same script; it bo
 The script builds the upstream pinned Docker environment, cross-compiles CRuby,
 SDL dependencies and the runtime, runs upstream engine/render smoke tests and
 a new RGSS3 map/audio probe in headless Azahar. The baseline records missing native capabilities without claiming release readiness.
-Set TLS_EXPERIMENTAL_RUNTIME=atlas, audio, or both to apply candidate patches
-and gate the corresponding features. CI runs four isolated variants on push;
+Set TLS_EXPERIMENTAL_RUNTIME=atlas, audio, both, or both-ogg to apply candidate patches
+and gate the corresponding features. CI runs isolated variants on push;
 artifacts are experimental even when their gates pass. Upstream smoke tests
 alone are not evidence of game compatibility. No game data or copyrighted audio is required; the probe generates a
 synthetic tone and a solid-color tile.

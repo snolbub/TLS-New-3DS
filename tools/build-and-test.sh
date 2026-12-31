@@ -6,9 +6,9 @@ UP="$ROOT/upstream/rmxp3ds"
 bash "$ROOT/tools/bootstrap-upstream.sh"
 variant="${TLS_EXPERIMENTAL_RUNTIME:-0}"
 case "$variant" in
-  atlas|audio|both|1)
+  atlas|audio|both|1|audio-ogg|both-ogg)
     bash "$ROOT/tools/apply-runtime-patches.sh" "$UP/runtime" "$TLS_EXPERIMENTAL_RUNTIME"
-    if [[ "$TLS_EXPERIMENTAL_RUNTIME" == both || "$TLS_EXPERIMENTAL_RUNTIME" == 1 ]]; then
+    if [[ "$TLS_EXPERIMENTAL_RUNTIME" == both || "$TLS_EXPERIMENTAL_RUNTIME" == 1 || "$TLS_EXPERIMENTAL_RUNTIME" == both-ogg ]]; then
       bash "$ROOT/tools/test-native-host.sh" "$UP/runtime"
     fi
     ;;
@@ -18,6 +18,14 @@ esac
 mkdir -p "$ROOT/build/probe" "$UP/build"
 exec > >(tee "$ROOT/build/build-and-test.log") 2>&1
 python3 "$ROOT/tools/probe-assets.py" "$ROOT/build/probe"
+if [[ "$variant" == *-ogg ]]; then
+  bash "$ROOT/tools/test-streamdecoder.sh" "$UP/runtime"
+  ffmpeg -hide_banner -loglevel error -y -i "$ROOT/build/probe/tone.wav" -c:a libvorbis "$ROOT/build/probe/tone.ogg"
+fi
+if [[ "$variant" == atlas || "$variant" == both || "$variant" == 1 || "$variant" == both-ogg ]]; then
+  c++ -std=c++14 -Wall -Wextra -Werror -fsanitize=undefined -I"$UP/runtime/3ds/display" "$ROOT/tests/native/vxanimate_test.cpp" -o "$ROOT/build/vxanimate_test"
+  "$ROOT/build/vxanimate_test"
+fi
 docker build --tag tls-rmxp3ds:baseline "$UP/.devcontainer"
 run() {
   docker run --rm --user "$(id -u):$(id -g)" -e HOME=/tmp \
@@ -48,19 +56,20 @@ import json, sys
 from pathlib import Path
 root=Path(sys.argv[1])
 config=json.loads((root/"tests/rgss3/mkxp.json").read_text())
-for stem in ("probe","diagnostic","atlas_pages","save_roundtrip"):
+for stem in ("probe","diagnostic","atlas_pages","save_roundtrip","atlas_extended","audio_formats"):
     c=dict(config, customScript=stem+".rb", enableHires=(stem=="probe"))
     (root/"build/probe"/(stem+".json")).write_text(json.dumps(c))
 PYCONFIG
 failed=0
 probe() {
   local script="$1" result="$2" sentinel="$3"
+  shift 3
   if ! run tests/smoke/azahar-smoke.sh --3dsx runtime/build-3ds/mkxp/mkxp-z.3dsx \
     --result "rmxp3ds/test/$result.txt" --expect "^$sentinel COMPLETE" \
     --sd-file "/workspaces/tls/build/probe/$script.json=rmxp3ds/game/mkxp.json" \
     --sd-file "/workspaces/tls/tests/rgss3/$script.rb=rmxp3ds/game/$script.rb" \
     --sd-file /workspaces/tls/build/probe/tone.wav=rmxp3ds/game/Audio/BGM/tone.wav \
-    --timeout 300 --screenshot "build/$result.png" 2>&1 | tee "$ROOT/build/$result.log"; then
+    --timeout 300 --screenshot "build/$result.png" "$@" 2>&1 | tee "$ROOT/build/$result.log"; then
       failed=1
   fi
 }
@@ -68,6 +77,10 @@ probe probe tls-probe TLS_PROBE
 probe diagnostic diagnostic TLS_DIAGNOSTIC
 probe atlas_pages atlas-pages TLS_PAGES
 probe save_roundtrip save-roundtrip TLS_SAVE
+probe atlas_extended atlas-extended TLS_MIXED
+if [[ "$variant" == *-ogg ]]; then
+  probe audio_formats audio-formats TLS_OGG --sd-file /workspaces/tls/build/probe/tone.ogg=rmxp3ds/game/Audio/BGM/tone.ogg
+fi
 
 # Smoke script prints result lines with indentation; check explicit markers.
 gate() {
@@ -84,16 +97,22 @@ for page in 0 1 2 3; do gate atlas-pages "TLS_PAGE_$page"; done
 # Baseline documents known missing capabilities, independent candidates gate
 # only the feature they implement, and the combined runtime requires both.
 case "$variant" in
-  atlas|both|1)
+  atlas|both|1|both-ogg)
     gate tls-probe TLS_TILE
-    for sheet in B D A5; do gate diagnostic "TLS_TILE_$sheet"; done ;;
+    for sheet in B D A5; do gate diagnostic "TLS_TILE_$sheet"; done
+    for sheet in A1 A2 A3 A4 A5 B C D E OVERLAY SHADOW ANIMATION; do gate atlas-extended "TLS_MIXED_$sheet"; done ;;
 esac
 case "$variant" in
-  audio|both|1) gate tls-probe TLS_AUDIO ;;
+  audio|both|1|audio-ogg|both-ogg) gate tls-probe TLS_AUDIO ;;
 esac
+if [[ "$variant" == *-ogg ]]; then
+  gate audio-formats TLS_OGG_POSITION
+  gate audio-formats TLS_OGG_BGS
+fi
 {
   echo "variant=$variant"
-  grep -Eh '^[[:space:]]*TLS_' "$ROOT/build/"{tls-probe,diagnostic,atlas-pages,save-roundtrip}.log || true
+  grep -Eh '^[[:space:]]*TLS_' "$ROOT/build/"{tls-probe,diagnostic,atlas-pages,save-roundtrip,atlas-extended}.log || true
+  if [[ "$variant" == *-ogg ]]; then grep -Eh "^[[:space:]]*TLS_" "$ROOT/build/audio-formats.log" || true; fi
   echo "gates_exit=$failed"
   echo "Audio position is not a test of audible sound; no release certification."
 } | tee "$ROOT/build/capability.log"

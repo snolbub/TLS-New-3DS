@@ -28,7 +28,7 @@ P.add_argument("--games-folder", action="store_true", help="Test a single named 
 P.add_argument("--transition-scaled", action="store_true", help="Exercise map transition using the scaled v10 render profile")
 P.add_argument("--timeout", type=int, default=120)
 P.add_argument("--require-native", action="store_true", help="Fail if native tile/audio capabilities fail")
-P.add_argument("--only", action="append", choices=["probe.rb","diagnostic.rb","atlas_pages.rb","save_roundtrip.rb","atlas_extended.rb","atlas_animation.rb","audio_formats.rb","audio_mp3.rb","audio_lifecycle.rb","atlas_stress.rb","audio_interruption.rb","audio_continuity.rb","text_readability.rb","asset_resolution.rb","map_transition.rb"], help="Run selected probes in suite order; repeat to select multiple")
+P.add_argument("--only", action="append", choices=["probe.rb","diagnostic.rb","atlas_pages.rb","save_roundtrip.rb","atlas_extended.rb","atlas_animation.rb","audio_formats.rb","audio_mp3.rb","audio_lifecycle.rb","atlas_stress.rb","audio_interruption.rb","audio_continuity.rb","text_readability.rb","asset_resolution.rb","map_transition.rb","vram_pressure.rb"], help="Run selected probes in suite order; repeat to select multiple")
 P.add_argument("--hle-dsp-fixture", action="store_true", help="Use generated non-executable DSP1 test container in isolated Azahar HLE SD only")
 ARGS = P.parse_args()
 selected=set(ARGS.only or [])
@@ -86,6 +86,7 @@ with tempfile.TemporaryDirectory(prefix="tls-azahar-") as work:
     cases.append(("asset_resolution.rb","asset-resolution.txt","TLS_ASSET COMPLETE",
                   ["TLS_ASSET_CASE PASS","TLS_ASSET_MISSING PASS","TLS_ASSET_RETRY PASS"],False))
     cases.append(("map_transition.rb","map-transition.txt","TLS_TRANSITION COMPLETE", [f"TLS_TRANSITION_{tag} PASS" for tag in ("TITLE","MAP","FADE","VIEWPORT","DARK_UI","DARK_WINDOW","RESTORE")],False))
+    cases.append(("vram_pressure.rb","vram-pressure.txt","TLS_VRAM COMPLETE", [f"TLS_VRAM_{tag} PASS" for tag in [*(f"LIVE_{i}" for i in range(6)),"DIALOGUE","DARK_WORLD","ASSET"]],False))
     save_hash=None
     executed=set()
     for script,result,sentinel,expects,hires in cases:

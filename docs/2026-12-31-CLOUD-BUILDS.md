@@ -868,3 +868,57 @@ present path on exact installed CIA with generic synthetic map
 reproduction; distinguish zero frame presentation from missing tiles.
 Repeat with audio sink, then test gameplay save restart and physical
 hardware. Not release-ready.
+
+
+## Opening dialogue blackout: render-target allocation failure
+
+Exact installed CIA from run 53047611546 (same NCCH hash as above).
+Fresh synthetic map-transition probe 7/7 passed on both standard and
+scaled v10 profiles, including title, freeze/transition, fade,
+viewport tint, opaque dark world with independent sprite UI and
+Window contents, and restoration. Source validation passed.
+Local commit b6a28d2; remote transition probe/runner/workflow commits
+c479763f22a7bb20f9d201d8e65270011cfc9df0,
+219161a8d4aa0e26470cc3d008bbe3977e4b29e9,
+ae82d24c254d59b991d11f62e2f670d72b358d2c.
+Automated installed-CIA quality workflow 53054134745 and native
+matrix 53054113330 were running; do not cancel.
+
+Private actual-game safe graphics profile (no hires, no frame skip)
+entered the opening map but remained black. Read-only diagnostics
+established intentional world fade (viewport z=100, alpha=255);
+the independent message window was visible, open=255, z=200,
+contents=520x96, with pending messages. Confirm presses changed the
+pending count. Game brightness=255. Logs explicitly reported
+out of VRAM for render targets at 1024x512, 1024x128, 1024x256,
+512x256. This establishes render-target memory exhaustion concurrent
+with the black scene, not proof it is the only defect. Safe-profile
+scene updates approximately 25/s, Graphics.update 20–21ms, input
+8.6–8.7ms in Azahar, not physical hardware metrics. Other scaled
+diagnostic attempt returned to emulator title list after New Game;
+cause unverified. Previous scaled run completed map updates.
+Actual title Down and Up screenshots changed cursor region and restored
+it to the original pixels. No actual game audio signal or save/load
+result in this session. No private game data, saves, or screenshots
+committed.
+
+New source patch 0008 budgets actual padded RGBA8 texture sizes
+instead of nominal dimensions, caps default disposed-bitmap cache
+on 3DS at 1 MiB rather than 4 MB, bypasses caching any object larger
+than budget even when the cache is empty, and allows LRU VRAM
+eviction to try alternative candidates if one cannot move to a
+fragmented linear heap. This is a candidate remedy, not confirmed
+fix. Local commits 1f6af40 and d8bdd4a; remote patch
+a9d206c6a4b1cb09dd864ebc9639ceb9c6ac3500, host test
+f62e0da2dd2192a7919783cb635f77d9748df235, patch wiring
+cee4cd92716675ebed9e2db11ee1bc5f8ff49895, native test wiring
+595a2ec6ebb64ab2ae8e1aa61c1e5d7c4e7abcf8.
+Host C++14 UBSan padded size arithmetic passed six boundary cases,
+patch reverse dry-run and shell syntax checks passed. No local
+devkitARM, so no newly compiled CIA in this session. Trigger native
+matrix on development/vram-budget. Next download verified 3DSX,
+package new CIA after native tests, rerun actual private game at
+both render profiles and check VRAM failures and visible opening
+dialogue, then progression, audio and save/restart. Smaller cache
+may increase allocations; benchmark after fix. Original assets
+and save files unchanged. Current CIA is not release-ready.

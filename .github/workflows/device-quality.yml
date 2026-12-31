@@ -1,8 +1,9 @@
-name: Installed device-test CIA asset and text regression
+name: Installed device-test CIA asset, text and map transition regression
 on:
   push:
     branches: [development/new3ds-device-test]
     paths:
+      - tests/rgss3/map_transition.rb
       - tests/rgss3/text_readability.rb
       - tests/rgss3/asset_resolution.rb
       - compat/v10/3ds_asset_compat.rb
@@ -30,13 +31,13 @@ jobs:
         uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
         with:
           github-token: ${{ secrets.GITHUB_TOKEN }}
-          run-id: 53021929233
-          name: New3DS-DEVICE-TEST-NOT-RELEASE-32b518a2786eaa19463ce5f198c18ec5bf45f9e7
+          run-id: 53047611546
+          name: New3DS-DEVICE-TEST-NOT-RELEASE-02e3ccfd68a747f90e4b7a2ccfeb9e1ee755fda2
           path: build/prior-cia
       - name: Verify candidate and prepare test font and emulator
         run: |
           (cd build/prior-cia && sha256sum -c SHA256SUMS.txt)
-          echo "5ab86fc9df4af50b1555a6defada74936496cce213fb627d02553bdd36d37b4c  build/prior-cia/RGSS3-New3DS-DEVICE-TEST.cia" | sha256sum -c
+          echo "afc4bdbf075d0287e129dfd8b78382d2dd3c9b34ad4188b686a97febfc0ceaf6  build/prior-cia/RGSS3-New3DS-DEVICE-TEST.cia" | sha256sum -c
           sudo apt-get update && sudo apt-get install -y fonts-dejavu-core
           cp /usr/share/fonts/truetype/dejavu/DejaVuSans.ttf build/prior-cia/
           bash tools/bootstrap-upstream.sh
@@ -51,6 +52,15 @@ jobs:
                 --azahar /opt/tools/azahar/AppRun --runtime build/prior-cia/RGSS3-New3DS-DEVICE-TEST.cia \
                 --out build/asset-resolution --only asset_resolution.rb \
                 --install-test-cia --games-folder --require-native --timeout 70
+              for profile in standard scaled; do
+                extra=()
+                if [ "$profile" = scaled ]; then extra+=(--transition-scaled); fi
+                xvfb-run -a -s "-screen 0 1280x900x24" python3 tools/run-local-probe.py \
+                  --azahar /opt/tools/azahar/AppRun --runtime build/prior-cia/RGSS3-New3DS-DEVICE-TEST.cia \
+                  --out "build/transition-$profile" --only map_transition.rb "${extra[@]}" \
+                  --install-test-cia --games-folder --screenshot --require-native --timeout 120
+                test -s "build/transition-$profile/map-transition.txt.png"
+              done
               for scale in 1.08 1.22; do
                 xvfb-run -a -s "-screen 0 1280x900x24" python3 tools/run-local-probe.py \
                   --azahar /opt/tools/azahar/AppRun --runtime build/prior-cia/RGSS3-New3DS-DEVICE-TEST.cia \
@@ -66,6 +76,8 @@ jobs:
           name: text-readability-evidence-${{ github.sha }}
           path: |
             build/asset-resolution/
+            build/transition-standard/
+            build/transition-scaled/
             build/readability.log
             build/readability-1.08/
             build/readability-1.22/

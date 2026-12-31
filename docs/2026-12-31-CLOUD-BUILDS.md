@@ -69,3 +69,36 @@ contains 3ds-libvorbisidec and 3ds-libogg, and test audio position and actual
 sound output. If packages are missing, build or source the pinned portlibs
 rather than claiming OGG support. Original game asset gaps remain. No new
 hardware FPS or CIA installation evidence.
+
+## Audio cloud failure follow-up: actual sample capture
+
+First matrix completed: audio-only and combined compiled and emitted .3dsx
+artifacts, but failed TLS_AUDIO position (0 -> 0); the combined variant still
+passed the isolated native tile test. Downloaded audio-only artifact
+18343656639, CRC validated, SHA-256 of binary matches cloud:
+d4da1cf0f520e9173f7241d7ef6979d79abd38fce60ec323d22f71af3ed75731.
+
+Local execution of this exact .3dsx logged "TLS audio: NDSP init failed".
+The pinned libctru NDSP initialization needs a DSP component. Azahar HLE
+does not execute the program component, but the service validates DSP1
+container structure and segment hashes. We generated a minimal valid custom
+container with two zero data bytes solely in a disposable emulated SD.
+It contains no Nintendo firmware or executable DSP program. With that fixture
+the same cloud-built .3dsx logged TLS_AUDIO PASS 0 -> 1.627891 seconds.
+No real console may use the test container.
+
+The local environment initially lacked a usable audio sink. A loopback-only
+PulseAudio null sink via TCP and its monitor captured the actual emulator
+output while a second run played the generated 440 Hz test tone. Position
+advanced 0 -> 1.622993 s. The capture contained 329658 nonzero sample values
+(1003587 stereo frames including silence), peak magnitude 5149. Of 41 active
+100-ms windows, 16 had dominant energy in the 400-480 Hz expected band, and
+21 had strong energy in that band; the best window peaked at 430 Hz (10 Hz
+FFT resolution). There were dropouts/low-frequency distortion, so this is
+proof of emitted audio, NOT polished playback or hardware certification.
+
+A second cloud run (52997975022, development/atlas-vorbis) is testing the
+mixed-map and Vorbis patch without the HLE fixture. The following branch
+adds the validated fixture for automated HLE position tests and targets
+combined and combined-OGG variants, allowing the previous mixed-map run to
+finish. The fixture and private game data are not distributed with artifacts.

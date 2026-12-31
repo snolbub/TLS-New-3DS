@@ -19,6 +19,7 @@ P.add_argument("--out", type=Path, required=True)
 P.add_argument("--timeout", type=int, default=120)
 P.add_argument("--require-native", action="store_true", help="Fail if native tile/audio capabilities fail")
 P.add_argument("--only", choices=["probe.rb","diagnostic.rb","atlas_pages.rb","save_roundtrip.rb","atlas_extended.rb"], help="Run one probe")
+P.add_argument("--hle-dsp-fixture", action="store_true", help="Use generated non-executable DSP1 test container in isolated Azahar HLE SD only")
 ARGS = P.parse_args()
 ARGS.out.mkdir(parents=True, exist_ok=True)
 out=ARGS.out.resolve()
@@ -33,6 +34,8 @@ with tempfile.TemporaryDirectory(prefix="tls-azahar-") as work:
     game=base/"game"
     (game/"Audio/BGM").mkdir(parents=True)
     (base/"test").mkdir()
+    if ARGS.hle_dsp_fixture:
+        subprocess.run([sys.executable,str(ROOT/"tools/generate-hle-dsp-fixture.py"),str(base.parent/"3ds/dspfirm.cdc")],check=True)
     subprocess.run([sys.executable,str(ROOT/"tools/probe-assets.py"),str(game/"Audio/BGM")],check=True)
     cases=[("probe.rb","tls-probe.txt","TLS_PROBE COMPLETE",["TLS_TILE PASS","TLS_AUDIO PASS"],True),
            ("diagnostic.rb","diagnostic.txt","TLS_DIAGNOSTIC COMPLETE",["TLS_BITMAP PASS","TLS_SPRITE PASS"],False),

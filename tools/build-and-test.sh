@@ -18,6 +18,10 @@ esac
 mkdir -p "$ROOT/build/probe" "$UP/build"
 exec > >(tee "$ROOT/build/build-and-test.log") 2>&1
 python3 "$ROOT/tools/probe-assets.py" "$ROOT/build/probe"
+# Azahar HLE intentionally does not execute DSP program code. Use a generated
+# empty container ONLY in the smoke harness's temporary emulated SD card.
+# It is not firmware for real consoles and must never be packaged.
+python3 "$ROOT/tools/generate-hle-dsp-fixture.py" "$ROOT/build/probe/hle-dsp.test"
 if [[ "$variant" == *-ogg ]]; then
   bash "$ROOT/tools/test-streamdecoder.sh" "$UP/runtime"
   ffmpeg -hide_banner -loglevel error -y -i "$ROOT/build/probe/tone.wav" -c:a libvorbis "$ROOT/build/probe/tone.ogg"
@@ -69,6 +73,7 @@ probe() {
     --sd-file "/workspaces/tls/build/probe/$script.json=rmxp3ds/game/mkxp.json" \
     --sd-file "/workspaces/tls/tests/rgss3/$script.rb=rmxp3ds/game/$script.rb" \
     --sd-file /workspaces/tls/build/probe/tone.wav=rmxp3ds/game/Audio/BGM/tone.wav \
+    --sd-file /workspaces/tls/build/probe/hle-dsp.test=3ds/dspfirm.cdc \
     --timeout 300 --screenshot "build/$result.png" "$@" 2>&1 | tee "$ROOT/build/$result.log"; then
       failed=1
   fi

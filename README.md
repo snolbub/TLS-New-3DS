@@ -109,3 +109,7 @@ xvfb-run -a python3 tools/run-local-probe.py --azahar /path/to/azahar \
 
 Add `--require-native` to enforce native capability gates. This test runner
 uses a fresh virtual SD card and synthetic content; it never needs real saves.
+
+For local Azahar HLE tests, use the local probe runner with --hle-dsp-fixture.
+This generates an empty DSP1 test container in a disposable virtual SD; it is
+not actual hardware firmware. Never install this fixture on a physical console.

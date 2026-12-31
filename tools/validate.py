@@ -11,7 +11,7 @@ from pathlib import Path
 import tempfile
 from unittest.mock import patch
 from types import SimpleNamespace
-from cia_test_install import install_test_cia
+from cia_test_install import install_test_cia, DEVICE_TEST_TITLE_ID, DEVICE_SERVICES
 from azahar_test_config import seed_test_config
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -139,7 +139,42 @@ with tempfile.TemporaryDirectory() as td:
                 assert tamper
             else:
                 assert not tamper and result==app
-print("PASS: synthetic CIA metadata, TMD hashes, and installed-content negative controls")
+    # Also exercise the device-profile inspector without generating a real
+    # package: fabricate just enough extended header and refresh TMD hashes.
+    d=bytearray(b[:start])+bytearray(0xa00)
+    struct.pack_into("<Q",d,24,0xa00)
+    d[start+0x100:start+0x104]=b"NCCH"
+    struct.pack_into("<Q",d,start+0x118,DEVICE_TEST_TITLE_ID)
+    local=start+0x400
+    struct.pack_into("<Q",d,local,DEVICE_TEST_TITLE_ID)
+    d[local+0x0c:local+0x0e]=bytes((3,1))
+    d[local+0x48:local+0x4f]=(0x8080).to_bytes(7,"little")
+    struct.pack_into("<I",d,local+0x1f0,0x300)
+    for i,name in enumerate(sorted(DEVICE_SERVICES)):
+        offset=local+0x50+i*8
+        d[offset:offset+8]=name.encode().ljust(8,b"\0")
+    struct.pack_into(">Q",d,body+0x4c,DEVICE_TEST_TITLE_ID)
+    struct.pack_into(">Q",d,chunk+8,0xa00)
+    def refresh_hashes():
+        d[chunk+0x10:chunk+0x30]=hashlib.sha256(d[start:]).digest()
+        d[record+4:record+0x24]=hashlib.sha256(d[chunk:chunk+0x30]).digest()
+        d[body+0xa4:body+0xc4]=hashlib.sha256(d[record:chunk]).digest()
+        cia.write_bytes(d)
+    refresh_hashes()
+    assert cia_smoke.inspect(cia)["title_id"]==f"{DEVICE_TEST_TITLE_ID:016x}"
+    # Rehash a changed permission/memory flag: payload integrity alone
+    # must not permit a profile that exceeds or omits requested access.
+    for offset in (local+0x0c,local+0x0d,local+0x48,local+0x50,local+0x1f0):
+        d[offset]^=1
+        refresh_hashes()
+        try:
+            cia_smoke.inspect(cia)
+        except ValueError:
+            pass
+        else:
+            raise AssertionError("unexpected device profile accepted")
+        d[offset]^=1
+print("PASS: synthetic CIA metadata, TMD hashes, installed-content and New 3DS profile negative controls")
 
 # Positive and negative controls for continuous ordered codec phases.
 # Use synthetic stereo signals only; no game content or captures.

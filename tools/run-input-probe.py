@@ -13,6 +13,7 @@ parser.add_argument("--runtime",type=Path,required=True)
 parser.add_argument("--out",type=Path,required=True)
 parser.add_argument("--display",required=True,help="Dedicated X11 test display (not the desktop)")
 parser.add_argument("--install-test-cia",action="store_true",help="Install the validated CI-only test CIA into its disposable profile")
+parser.add_argument("--games-folder",action="store_true",help="Test a named game directory under rmxp3ds/games")
 parser.add_argument("--v10",action="store_true",help="Load compatibility input adapters")
 args=parser.parse_args()
 if args.install_test_cia and args.runtime.suffix.lower()!=".cia":
@@ -20,8 +21,9 @@ if args.install_test_cia and args.runtime.suffix.lower()!=".cia":
 out=args.out.resolve(); out.mkdir(parents=True,exist_ok=True)
 temp=tempfile.TemporaryDirectory(prefix="tls-input-")
 home=Path(temp.name); seed_test_config(home); base=home/".local/share/azahar-emu/sdmc/rmxp3ds"
-game=base/"game"; test=base/"test"
+game=base/"games"/"Synthetic" if args.games_folder else base/"game"; test=base/"test"
 game.mkdir(parents=True); test.mkdir()
+if args.games_folder:(game/"Game.ini").write_text("[Game]\nTitle=Synthetic input probe\n")
 config={"rgssVersion":3,"windowTitle":"RGSS3 input probe","customScript":"probe.rb","pathCache":False,"enableHires":False}
 (game/"mkxp.json").write_text(json.dumps(config))
 script=(root/"tests/rgss3/input_navigation.rb").read_text()
@@ -59,7 +61,7 @@ def focus():
   if xlib.XFetchName(d,children[i],C.byref(name)):
    title=(name.value or b'').decode(errors='replace'); print('window',title,flush=True)
    if 'update available' in title.lower():modal=True
-   if any(name in title.lower() for name in ('mkxp-z-3ds','rgss3 runtime test','rgss3test')) and 'Secondary Window' not in title:
+   if any(name in title.lower() for name in ('mkxp-z-3ds','rgss3 runtime','rgss3test','rgss3dev')) and 'Secondary Window' not in title:
     selected=children[i]
    elif re.fullmatch(r"Azahar [0-9][0-9.]+",title):
     fallback.append(children[i])

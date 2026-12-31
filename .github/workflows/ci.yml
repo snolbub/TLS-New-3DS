@@ -1,6 +1,7 @@
 name: Native runtime build and regression matrix
 on:
   push:
+    branches-ignore: [development/new3ds-device-test]
   pull_request:
   workflow_dispatch:
 permissions:

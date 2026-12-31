@@ -36,7 +36,8 @@ passed installation, bitmap/sprite and B/D/A5 diagnostics; expanded
 installed-title mixed map, save restart/hash and synthetic audio lifecycle
 checks also passed. A new gate validates the TMD and installed NCCH
 content hashes and drives real emulated controls. The package is
-not a release artifact: its fixed test title ID and generic access profile
-are not approved for physical installation. No CIA is uploaded until a
-reviewed device-test profile is available. The production packaging helper
-remains unchanged.
+not a release artifact. A separate explicit New 3DS device-test profile
+is under review on development/new3ds-device-test. It will be uploaded
+only after exact-package synthetic emulator installation and regression
+checks pass; see packaging/DEVICE-TEST.md. Hardware verification and
+audio fidelity remain open. The production helper remains unchanged.

@@ -10,7 +10,7 @@ import struct
 import wave
 import zlib
 
-from cia_test_install import TITLE_ID, inspect
+from cia_test_install import TITLE_ID, DEVICE_TEST_TITLE_ID, inspect
 
 def png(path, width, height):
     # Original geometric test pattern, with a transparent-free RGB background.

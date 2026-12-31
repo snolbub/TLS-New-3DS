@@ -1,0 +1,79 @@
+name: New 3DS device-test candidate from verified ELF
+on:
+  push:
+    branches: [development/new3ds-device-test]
+  workflow_dispatch:
+permissions:
+  contents: read
+  actions: read
+concurrency:
+  group: tls-device-test-${{ github.ref }}
+  cancel-in-progress: false
+jobs:
+  device:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          submodules: recursive
+          persist-credentials: false
+      - run: python3 tools/validate.py
+      - name: Download prior verified runtime artifact
+        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
+        with:
+          github-token: ${{ secrets.GITHUB_TOKEN }}
+          run-id: 53016398154
+          name: experimental-runtime-both-mp3-27d8ea3c4743a9d1a28c132cc42af9276fc5c507
+          path: build/prior
+      - name: Verify exact ELF and 3dsx, bootstrap pinned tools
+        run: |
+          mkdir -p build/verified
+          cp build/prior/upstream/rmxp3ds/runtime/build-3ds/mkxp/mkxp-z.elf build/verified/
+          cp build/prior/upstream/rmxp3ds/runtime/build-3ds/mkxp/mkxp-z.3dsx build/verified/
+          (cd build/verified && sha256sum -c "$GITHUB_WORKSPACE/packaging/verified-runtime.sha256")
+          bash tools/bootstrap-upstream.sh
+          docker build --tag tls-rmxp3ds:baseline upstream/rmxp3ds/.devcontainer
+      - name: New 3DS explicit-profile candidate and emulator tests
+        id: device
+        run: |
+          set -o pipefail
+          docker run --rm --user "$(id -u):$(id -g)" -e HOME=/tmp \
+            -v "$PWD/upstream/rmxp3ds:/workspaces/rmxp3ds" -v "$PWD:/workspaces/tls" \
+            -w /workspaces/rmxp3ds tls-rmxp3ds:baseline bash -c '
+              set -euo pipefail
+              bash /workspaces/tls/tools/package-device-test.sh /workspaces/tls/build/verified/mkxp-z.elf /workspaces/tls/build/device-candidate
+              xvfb-run -a -s "-screen 0 1280x900x24" python3 /workspaces/tls/tools/run-local-probe.py \
+                --azahar /opt/tools/azahar/AppRun --runtime /workspaces/tls/build/device-candidate/RGSS3-New3DS-DEVICE-TEST.cia \
+                --out /workspaces/tls/build/device-probe --only diagnostic.rb --only atlas_extended.rb \
+                --only save_roundtrip.rb --only audio_lifecycle.rb --only audio_interruption.rb \
+                --install-test-cia --games-folder --hle-dsp-fixture --timeout 120 --require-native
+              xvfb-run -a -s "-screen 0 1280x900x24" bash -c "python3 /workspaces/tls/tools/run-input-probe.py --azahar /opt/tools/azahar/AppRun --runtime /workspaces/tls/build/device-candidate/RGSS3-New3DS-DEVICE-TEST.cia --out /workspaces/tls/build/device-input --display \$DISPLAY --install-test-cia --games-folder --v10"
+            ' 2>&1 | tee build/device-candidate.log
+          cp packaging/DEVICE-TEST.md build/device-candidate/README.md
+          cp packaging/new3ds-device-test.rsf build/device-candidate/
+          printf 'Runtime source: %s\nPackaging source: %s\n' "27d8ea3c4743a9d1a28c132cc42af9276fc5c507" "$GITHUB_SHA" > build/device-candidate/SOURCE-COMMIT.txt
+          (cd build/device-candidate && sha256sum RGSS3-New3DS-DEVICE-TEST.cia > SHA256SUMS.txt)
+      - name: Upload emulator-validated device-test candidate (not a release)
+        if: steps.device.outcome == 'success'
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: New3DS-DEVICE-TEST-NOT-RELEASE-${{ github.sha }}
+          path: |
+            build/device-candidate/RGSS3-New3DS-DEVICE-TEST.cia
+            build/device-candidate/README.md
+            build/device-candidate/new3ds-device-test.rsf
+            build/device-candidate/SOURCE-COMMIT.txt
+            build/device-candidate/SHA256SUMS.txt
+          if-no-files-found: error
+          retention-days: 14
+      - if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: device-test-evidence-${{ github.sha }}
+          path: |
+            build/device-candidate.log
+            build/device-probe/
+            build/device-input/
+          if-no-files-found: ignore
+          retention-days: 14

@@ -586,3 +586,53 @@ CRC verified and SHA256 independently checked:
 04fe61b98511fd0547943950a7f9c8b764eea6b4f1f670bde21319a551db5875.
 3dsx SHA256 matched previous green runtime
 96c6e2a43fb31f4677dd292788a549f9bab6d88270516253d37f88ac2f06247a.
+
+## Explicit New 3DS candidate profile (separate targeted branch)
+
+The prior run 53018399447 is still active at the PCM continuity diagnostic.
+Static checks, native runtime build/regression and disposable CIA tests had
+completed successfully; the audio step has not finished, so no result
+claimed. Do not cancel/duplicate it. A separate development branch
+development/new3ds-device-test is prepared for the packaging-only test:
+download verified artifact 18352060810 from completed run 53016398154
+using the pinned official artifact download action, verify ELF SHA256
+82cfa9e5b8f3d6da05c1806d7b33a79bc52349793b310cf129584075e75d4f72
+and 3dsx SHA256
+96c6e2a43fb31f4677dd292788a549f9bab6d88270516253d37f88ac2f06247a.
+Only bootstrap the pinned makerom/Azahar tools; no duplicate cross-build.
+
+Reviewed pinned makerom-v0.19.0 exheader.c/h: the generic -desc app:4
+preset bypasses most RSF process settings, so the candidate uses an
+explicit RSF without -desc, with 124MB New 3DS memory setting, 804MHz
+and L2 requested, normal application memory type, dedicated provisional
+homebrew title ID 000400000FF2A200 (collision check before installation),
+direct SD access only, no NAND or system-save permissions, no privileged
+debug/kernel backdoor calls. ELF strings and symbols independently
+reviewed for APT, cfg, DSP, FS, GPU, HID, IR, MCU, PTM and socket support.
+Profile fields follow the makerom implementation and public homebrew
+interpreter examples, not a copied retail game. Runtime's own
+osSetSpeedupEnable is also present; physical clock support not verified.
+
+The inspector checks actual NCCH extended header flags for 804MHz/L2/
+124MB, service list equality, SD-only filesystem and exact ARM9
+permissions alongside prior TMD/content integrity. Synthetic fixtures
+verified valid profile and rejection of rehashed malformed access or
+memory flag changes. Source/fixture tests, Python compile, shell and YAML
+syntax passed. This does not prove real makerom output until the cloud
+candidate is built/tested. No physical install or polished game claim.
+
+The new installed-title regression uses a single synthetic named game
+directory under /rmxp3ds/games/Synthetic to exercise actual SD discovery,
+rather than only the original /rmxp3ds/game harness. Upstream pinned
+gamepicker.cpp confirms both layouts; automatically selects a single game.
+Local 3dsx named-folder control exited 0: all five basic graphics markers,
+save table/data, restart and unchanged 222-byte SHA256
+d618f4a7f872a2b0780bee516a2457536e93132deb908001163b81fe1ce28118.
+New targeted cloud test requires exact device CIA validation, install,
+mixed-map, save restart/hash, WAV/OGG/MP3 lifecycle, ME interruption and
+input tests before uploading a **device-test-only** candidate with
+checksums, source refs, and documentation. No game content or synthetic
+DSP firmware is packaged. Download remains conditional on that run.
+Human physical validation is still necessary; actual audio fidelity is
+an open issue. Next inspect makerom, device exheader and installed probe
+logs; repair genuine failures, then consider limited device testing.

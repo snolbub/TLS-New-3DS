@@ -20,6 +20,7 @@ P.add_argument("--azahar", type=Path, required=True, help="Azahar binary or extr
 P.add_argument("--runtime", type=Path, required=True)
 P.add_argument("--out", type=Path, required=True)
 P.add_argument("--install-test-cia", action="store_true", help="Install a disposable CI-only CIA before launching its installed content")
+P.add_argument("--games-folder", action="store_true", help="Test a single named installation under rmxp3ds/games")
 P.add_argument("--timeout", type=int, default=120)
 P.add_argument("--require-native", action="store_true", help="Fail if native tile/audio capabilities fail")
 P.add_argument("--only", action="append", choices=["probe.rb","diagnostic.rb","atlas_pages.rb","save_roundtrip.rb","atlas_extended.rb","atlas_animation.rb","audio_formats.rb","audio_mp3.rb","audio_lifecycle.rb","atlas_stress.rb","audio_interruption.rb","audio_continuity.rb"], help="Run selected probes in suite order; repeat to select multiple")
@@ -41,9 +42,11 @@ with tempfile.TemporaryDirectory(prefix="tls-azahar-") as work:
                XDG_CONFIG_HOME=str(home/".config"), XDG_CACHE_HOME=str(home/".cache"),
                XDG_STATE_HOME=str(home/".local/state"), LIBGL_ALWAYS_SOFTWARE="1")
     base=home/".local/share/azahar-emu/sdmc/rmxp3ds"
-    game=base/"game"
+    game=base/"games"/"Synthetic" if ARGS.games_folder else base/"game"
     (game/"Audio/BGM").mkdir(parents=True)
     (base/"test").mkdir()
+    if ARGS.games_folder:
+        (game/"Game.ini").write_text("[Game]\nTitle=Synthetic runtime probe\n")
     if ARGS.hle_dsp_fixture:
         subprocess.run([sys.executable,str(ROOT/"tools/generate-hle-dsp-fixture.py"),str(base.parent/"3ds/dspfirm.cdc")],check=True)
     subprocess.run([sys.executable,str(ROOT/"tools/probe-assets.py"),str(game/"Audio/BGM")],check=True)

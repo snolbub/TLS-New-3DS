@@ -60,7 +60,7 @@ import json, sys
 from pathlib import Path
 root=Path(sys.argv[1])
 config=json.loads((root/"tests/rgss3/mkxp.json").read_text())
-for stem in ("probe","diagnostic","atlas_pages","save_roundtrip","atlas_extended","audio_formats"):
+for stem in ("probe","diagnostic","atlas_pages","save_roundtrip","atlas_extended","atlas_animation","audio_formats"):
     c=dict(config, customScript=stem+".rb", enableHires=(stem=="probe"))
     (root/"build/probe"/(stem+".json")).write_text(json.dumps(c))
 PYCONFIG
@@ -83,6 +83,7 @@ probe diagnostic diagnostic TLS_DIAGNOSTIC
 probe atlas_pages atlas-pages TLS_PAGES
 probe save_roundtrip save-roundtrip TLS_SAVE
 probe atlas_extended atlas-extended TLS_MIXED
+probe atlas_animation atlas-animation TLS_FRAME
 if [[ "$variant" == *-ogg ]]; then
   probe audio_formats audio-formats TLS_OGG --sd-file /workspaces/tls/build/probe/tone.ogg=rmxp3ds/game/Audio/BGM/tone.ogg
 fi
@@ -105,7 +106,8 @@ case "$variant" in
   atlas|both|1|both-ogg)
     gate tls-probe TLS_TILE
     for sheet in B D A5; do gate diagnostic "TLS_TILE_$sheet"; done
-    for sheet in A1 A2 A3 A4 A5 B C D E OVERLAY SHADOW ANIMATION; do gate atlas-extended "TLS_MIXED_$sheet"; done ;;
+    for sheet in A1 A2 A3 A4 A5 B C D E OVERLAY SHADOW ANIMATION; do gate atlas-extended "TLS_MIXED_$sheet"; done
+    for marker in FRAME_PHASE_0 FRAME_PHASE_1 FRAME_PHASE_2 FRAME_PHASE_3 PRIORITY_ABOVE PRIORITY_BELOW LAYER_ALPHA; do gate atlas-animation "TLS_$marker"; done ;;
 esac
 case "$variant" in
   audio|both|1|audio-ogg|both-ogg) gate tls-probe TLS_AUDIO ;;
@@ -116,7 +118,7 @@ if [[ "$variant" == *-ogg ]]; then
 fi
 {
   echo "variant=$variant"
-  grep -Eh '^[[:space:]]*TLS_' "$ROOT/build/"{tls-probe,diagnostic,atlas-pages,save-roundtrip,atlas-extended}.log || true
+  grep -Eh '^[[:space:]]*TLS_' "$ROOT/build/"{tls-probe,diagnostic,atlas-pages,save-roundtrip,atlas-extended,atlas-animation}.log || true
   if [[ "$variant" == *-ogg ]]; then grep -Eh "^[[:space:]]*TLS_" "$ROOT/build/audio-formats.log" || true; fi
   echo "gates_exit=$failed"
   echo "Audio position is not a test of audible sound; no release certification."

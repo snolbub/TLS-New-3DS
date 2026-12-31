@@ -117,3 +117,28 @@ Latest source on development/hle-validation, commit
 1241d935bbf27658fdcc0bce9a1ca97b449c6c08. Cloud run:
 https://github.com/snolbub/TLS-New-3DS/actions/runs/52998614532 .
 Static validation passed; combined and combined-OGG builds in progress.
+
+## Verified animated mixed-map correction
+
+Second matrix, run 52997975022, atlas job 164096794128 completed successfully.
+All nine tileset sheets, overlay, native shadow ([12,107,25]), and the
+mixed-map animation stability test passed in headless Azahar. Save roundtrip
+also passed. Downloaded artifact 18342554721 and validated ZIP CRC; generated
+3DSX checksum matches the cloud report:
+da84a9d0224bc313705648815c65f8df72b02fa8a2b370618b813e4f40f76a8f.
+Visually inspected its synthetic screenshot: all nine distinct tiles,
+overlay and darkened shadow are present; the screenshot shows 100% emulator
+speed and 54 app FPS for that small synthetic scene, not a hardware benchmark.
+
+New animation regression on the exact downloaded atlas build, local Azahar:
+- Four A1 water phases: red, green, blue, green, all passed.
+- Four waterfall phases: yellow, cyan, magenta, yellow, all passed.
+- Unanimated A1 in the later atlas page remains brown throughout.
+- Above-player tile occludes a z=100 sprite, while the adjacent below-player
+  tile is occluded by that sprite; both passed.
+- Semi-transparent E overlay over A2 ground blends to expected [120,100,60].
+The seven markers passed. Cloud gate has been added for future atlas builds,
+but is not in already-running jobs. This is synthetic verification only;
+the original missing assets, gameplay, full-map performance, and device
+compatibility remain outstanding. Audio-only and combined OGG tasks still
+pending at this checkpoint.

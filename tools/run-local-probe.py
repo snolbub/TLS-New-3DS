@@ -18,7 +18,7 @@ P.add_argument("--runtime", type=Path, required=True)
 P.add_argument("--out", type=Path, required=True)
 P.add_argument("--timeout", type=int, default=120)
 P.add_argument("--require-native", action="store_true", help="Fail if native tile/audio capabilities fail")
-P.add_argument("--only", choices=["probe.rb","diagnostic.rb","atlas_pages.rb","save_roundtrip.rb","atlas_extended.rb"], help="Run one probe")
+P.add_argument("--only", choices=["probe.rb","diagnostic.rb","atlas_pages.rb","save_roundtrip.rb","atlas_extended.rb","atlas_animation.rb"], help="Run one probe")
 P.add_argument("--hle-dsp-fixture", action="store_true", help="Use generated non-executable DSP1 test container in isolated Azahar HLE SD only")
 ARGS = P.parse_args()
 ARGS.out.mkdir(parents=True, exist_ok=True)
@@ -42,7 +42,8 @@ with tempfile.TemporaryDirectory(prefix="tls-azahar-") as work:
            ("atlas_pages.rb","atlas-pages.txt","TLS_PAGES COMPLETE",[f"TLS_PAGE_{i} PASS" for i in range(4)],False),
            ("save_roundtrip.rb","save-roundtrip.txt","TLS_SAVE COMPLETE",["TLS_SAVE_TABLE PASS","TLS_SAVE_DATA PASS"],False),
            ("save_restart.rb","save-restart.txt","TLS_RESTART COMPLETE",["TLS_SAVE_RESTART PASS"],False),
-           ("atlas_extended.rb","atlas-extended.txt","TLS_MIXED COMPLETE",[],False)]
+           ("atlas_extended.rb","atlas-extended.txt","TLS_MIXED COMPLETE",[],False),
+           ("atlas_animation.rb","atlas-animation.txt","TLS_FRAME COMPLETE",[],False)]
     for script,result,sentinel,expects,hires in cases:
         if ARGS.only and script != ARGS.only and not (ARGS.only == "save_roundtrip.rb" and script == "save_restart.rb"): continue
         config=json.loads((ROOT/"tests/rgss3/mkxp.json").read_text())
@@ -62,6 +63,8 @@ with tempfile.TemporaryDirectory(prefix="tls-azahar-") as work:
                 print(text,end="")
                 if sentinel not in text:failed=True
                 elif not all(item in text for item in expects) and (script!="probe.rb" or ARGS.require_native):failed=True
+                if ARGS.require_native and script=="atlas_animation.rb":
+                    if not all(f"TLS_{marker} PASS" in text for marker in ("FRAME_PHASE_0","FRAME_PHASE_1","FRAME_PHASE_2","FRAME_PHASE_3","PRIORITY_ABOVE","PRIORITY_BELOW","LAYER_ALPHA")):failed=True
                 if ARGS.require_native and script=="atlas_extended.rb":
                     if not all(f"TLS_MIXED_{sheet} PASS" in text for sheet in ("A1","A2","A3","A4","A5","B","C","D","E","OVERLAY","SHADOW","ANIMATION")):failed=True
                 if ARGS.require_native and script=="diagnostic.rb":

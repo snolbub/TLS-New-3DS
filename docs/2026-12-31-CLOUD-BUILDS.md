@@ -697,3 +697,44 @@ candidate. Static tests, Python compilation and YAML parsing passed.
 Next inspect cloud screenshots, compare near-capacity text and actual
 hardware rendering when available, and investigate the outstanding
 audio distortion.
+
+## Private installation regression and asset diagnostic (follow-up)
+
+Cloud readability run 53032544767 completed successfully. Full runtime
+run 53018399447: static checks, native build and installed-title probes
+passed; PCM continuity diagnostic was cancelled by the runner, so no
+new smooth audio result. Do not interpret cancellation as audio success.
+
+Installed exact already-built device-test CIA locally in Azahar 2127.1.1
+and checked installed NCCH SHA256 against the packaged content. Used a
+fresh emulator profile, supplied local data/graphics/audio/fonts/system,
+v10 compatibility code, no saves or generated substitute art. Original
+script data hash matched the provided archive. Runtime initialized RGSS3,
+loaded 1,108 asset inventory filenames, completed the five direction
+timing self-checks and reached title-scene background loading. Actual
+game launch failed before the title menu: missing original title graphic
+(ENOENT, confirmed absent from both provided graphics archives). Captured
+private emulator screenshots and logs; not published. No gameplay,
+original soundtrack, actual directional navigation or in-game FPS verified.
+
+A local read-only data audit parsed all 977 map records, referencing 157
+tileset definitions. Of 1,338 nonempty tileset references, 885 referenced
+missing loose files (252 distinct names); 31 distinct parallax references
+also absent. These are counts of missing references, not rendering
+failures; no inference that every map would actually use all its sheets.
+A larger user-supplied archive is available by metadata but exceeds the
+connected transfer limit. Need a complete authorized game installation
+in accessible chunks, especially the custom graphics directory. No game
+files or names from the audit are included in this commit.
+
+Generic improvement: retain Errno::ENOENT and original backtrace while
+identifying the logical asset path and attempted candidate count in the
+fatal diagnostic. Added asset_resolution.rb synthetic probe to named
+game-folder harness and targeted exact-CIA regression: case-insensitive
+extensionless lookup, real native Bitmap missing-path error class and
+message, cached lookup after failure. All three gates passed on local
+Azahar with the exact verified CIA; source-only validation and Python
+compilation passed. This changes compatibility scripts, not the CIA
+binary; no new native build or physical installation claimed. Next run
+the targeted workflow, re-test a complete private installation and
+resume audio continuity investigation.

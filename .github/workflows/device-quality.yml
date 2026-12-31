@@ -1,9 +1,11 @@
-name: Installed device-test CIA text regression
+name: Installed device-test CIA asset and text regression
 on:
   push:
     branches: [development/new3ds-device-test]
     paths:
       - tests/rgss3/text_readability.rb
+      - tests/rgss3/asset_resolution.rb
+      - compat/v10/3ds_asset_compat.rb
       - tools/run-local-probe.py
       - compat/v10/3ds_large_text_settings.json
       - .github/workflows/device-quality.yml
@@ -45,6 +47,10 @@ jobs:
           docker run --rm --user "$(id -u):$(id -g)" -e HOME=/tmp \
             -v "$PWD:/workspaces/tls" -w /workspaces/tls tls-rmxp3ds:baseline bash -c '
               set -euo pipefail
+              xvfb-run -a -s "-screen 0 1280x900x24" python3 tools/run-local-probe.py \
+                --azahar /opt/tools/azahar/AppRun --runtime build/prior-cia/RGSS3-New3DS-DEVICE-TEST.cia \
+                --out build/asset-resolution --only asset_resolution.rb \
+                --install-test-cia --games-folder --require-native --timeout 70
               for scale in 1.08 1.22; do
                 xvfb-run -a -s "-screen 0 1280x900x24" python3 tools/run-local-probe.py \
                   --azahar /opt/tools/azahar/AppRun --runtime build/prior-cia/RGSS3-New3DS-DEVICE-TEST.cia \
@@ -59,6 +65,7 @@ jobs:
         with:
           name: text-readability-evidence-${{ github.sha }}
           path: |
+            build/asset-resolution/
             build/readability.log
             build/readability-1.08/
             build/readability-1.22/

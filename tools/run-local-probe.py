@@ -27,7 +27,7 @@ P.add_argument("--screenshot", action="store_true", help="Capture disposable X11
 P.add_argument("--games-folder", action="store_true", help="Test a single named installation under rmxp3ds/games")
 P.add_argument("--timeout", type=int, default=120)
 P.add_argument("--require-native", action="store_true", help="Fail if native tile/audio capabilities fail")
-P.add_argument("--only", action="append", choices=["probe.rb","diagnostic.rb","atlas_pages.rb","save_roundtrip.rb","atlas_extended.rb","atlas_animation.rb","audio_formats.rb","audio_mp3.rb","audio_lifecycle.rb","atlas_stress.rb","audio_interruption.rb","audio_continuity.rb","text_readability.rb"], help="Run selected probes in suite order; repeat to select multiple")
+P.add_argument("--only", action="append", choices=["probe.rb","diagnostic.rb","atlas_pages.rb","save_roundtrip.rb","atlas_extended.rb","atlas_animation.rb","audio_formats.rb","audio_mp3.rb","audio_lifecycle.rb","atlas_stress.rb","audio_interruption.rb","audio_continuity.rb","text_readability.rb","asset_resolution.rb"], help="Run selected probes in suite order; repeat to select multiple")
 P.add_argument("--hle-dsp-fixture", action="store_true", help="Use generated non-executable DSP1 test container in isolated Azahar HLE SD only")
 ARGS = P.parse_args()
 selected=set(ARGS.only or [])
@@ -35,6 +35,8 @@ if ARGS.install_test_cia and (not selected or ARGS.runtime.suffix.lower()!=".cia
     P.error("--install-test-cia requires a CIA and explicit --only probes")
 if not 0.8<=ARGS.text_font_scale<=1.5:
     P.error("text scale must be between 0.8 and 1.5")
+if "asset_resolution.rb" in selected and not ARGS.games_folder:
+    P.error("asset resolution requires --games-folder")
 if "text_readability.rb" in selected and not (ARGS.font_fixture and ARGS.font_fixture.is_file()):
     P.error("text readability requires an explicit local DejaVu Sans TTF fixture")
 if "save_roundtrip.rb" in selected:
@@ -78,10 +80,12 @@ with tempfile.TemporaryDirectory(prefix="tls-azahar-") as work:
            ("audio_interruption.rb","audio-interruption.txt","TLS_ME COMPLETE",[f"TLS_ME_{m} PASS" for m in ("PAUSE","BGS","NATURAL_RESUME","STOP_RESUME","REPLACEMENT","NO_RESURRECT")],False),
            ("audio_continuity.rb","audio-continuity.txt","TLS_CONTINUITY COMPLETE",[f"TLS_CONTINUITY_{ext} PASS" for ext in ("WAV","OGG","MP3")],False),
            ("text_readability.rb","text-readability.txt","TLS_TEXT COMPLETE",[f"TLS_TEXT_{tag} PASS" for tag in ("FONT","TITLE","PROMPT","MENU","SMALL")],True)]
+    cases.append(("asset_resolution.rb","asset-resolution.txt","TLS_ASSET COMPLETE",
+                  ["TLS_ASSET_CASE PASS","TLS_ASSET_MISSING PASS","TLS_ASSET_RETRY PASS"],False))
     save_hash=None
     executed=set()
     for script,result,sentinel,expects,hires in cases:
-        if script in ("audio_formats.rb","audio_mp3.rb","audio_lifecycle.rb","atlas_stress.rb","audio_interruption.rb","audio_continuity.rb","text_readability.rb") and not selected:continue
+        if script in ("audio_formats.rb","audio_mp3.rb","audio_lifecycle.rb","atlas_stress.rb","audio_interruption.rb","audio_continuity.rb","text_readability.rb","asset_resolution.rb") and not selected:continue
         if selected and script not in selected: continue
         if script in ("audio_formats.rb","audio_mp3.rb","audio_lifecycle.rb","atlas_stress.rb","audio_interruption.rb","audio_continuity.rb"):
             audio=game/"Audio/BGM"
@@ -94,6 +98,9 @@ with tempfile.TemporaryDirectory(prefix="tls-azahar-") as work:
         config.update(customScript=script,enableHires=hires)
         if script=="text_readability.rb":
             config.update(fontScale=ARGS.text_font_scale,fontHinting=ARGS.text_font_hinting,smoothScaling=0,smoothScalingDown=1)
+        if script=="asset_resolution.rb":
+            shutil.copy(ROOT/"compat/v10/3ds_asset_compat.rb",game/"3ds_asset_compat.rb")
+            (game/"3ds_asset_inventory.txt").write_text("Audio/BGM/tone.wav\n")
         (game/"mkxp.json").write_text(json.dumps(config))
         shutil.copy(ROOT/"tests/rgss3"/script,game/script)
         res=base/"test"/result

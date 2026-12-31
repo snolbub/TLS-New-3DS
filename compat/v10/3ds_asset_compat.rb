@@ -184,7 +184,12 @@ module ThreeDSAssetCompat
       end
     end
     report_once("Unresolved #{clean}; tried #{tried.join(' | ')}")
-    raise original_error if original_error
+    # Native ENOENT messages often omit the requested asset entirely. Keep
+    # the original error class/backtrace but identify the logical path so
+    # a missing installation can be distinguished from a rendering fault.
+    if original_error
+      raise original_error, "Missing #{kind} asset: #{clean} (#{tried.length} paths tried)", original_error.backtrace
+    end
     yield(path)
   end
 

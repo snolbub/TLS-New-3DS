@@ -4,6 +4,7 @@ Use only a disposable display (e.g. xvfb-run); never a shared desktop.
 """
 import argparse,os,time,subprocess,shutil,ctypes as C,json,tempfile,re
 from azahar_test_config import seed_test_config
+from cia_test_install import install_test_cia
 from pathlib import Path
 root=Path(__file__).resolve().parents[1]
 parser=argparse.ArgumentParser(description=__doc__)
@@ -11,8 +12,11 @@ parser.add_argument("--azahar",type=Path,required=True)
 parser.add_argument("--runtime",type=Path,required=True)
 parser.add_argument("--out",type=Path,required=True)
 parser.add_argument("--display",required=True,help="Dedicated X11 test display (not the desktop)")
+parser.add_argument("--install-test-cia",action="store_true",help="Install the validated CI-only test CIA into its disposable profile")
 parser.add_argument("--v10",action="store_true",help="Load compatibility input adapters")
 args=parser.parse_args()
+if args.install_test_cia and args.runtime.suffix.lower()!=".cia":
+    parser.error("--install-test-cia requires a CIA")
 out=args.out.resolve(); out.mkdir(parents=True,exist_ok=True)
 temp=tempfile.TemporaryDirectory(prefix="tls-input-")
 home=Path(temp.name); seed_test_config(home); base=home/".local/share/azahar-emu/sdmc/rmxp3ds"
@@ -55,7 +59,7 @@ def focus():
   if xlib.XFetchName(d,children[i],C.byref(name)):
    title=(name.value or b'').decode(errors='replace'); print('window',title,flush=True)
    if 'update available' in title.lower():modal=True
-   if 'mkxp-z-3ds' in title.lower() and 'Secondary Window' not in title:
+   if any(name in title.lower() for name in ('mkxp-z-3ds','rgss3 runtime test','rgss3test')) and 'Secondary Window' not in title:
     selected=children[i]
    elif re.fullmatch(r"Azahar [0-9][0-9.]+",title):
     fallback.append(children[i])
@@ -74,7 +78,10 @@ p=None;d=None
 try:
  d=xlib.XOpenDisplay(env['DISPLAY'].encode())
  if not d:raise RuntimeError('display unavailable')
- p=subprocess.Popen([str(args.azahar.resolve()),str(args.runtime.resolve())],env=env,stdout=(out/'emulator.stdout').open('w'),stderr=subprocess.STDOUT)
+ runtime=args.runtime.resolve()
+ if args.install_test_cia:
+  runtime=install_test_cia(args.azahar,runtime,home,out,env)
+ p=subprocess.Popen([str(args.azahar.resolve()),str(runtime)],env=env,stdout=(out/'emulator.stdout').open('w'),stderr=subprocess.STDOUT)
  wait_frame(4,90);focus()
  for k in ['g','t','f','h','Down','Up','Left','Right','a','s','q','w']:
   start=frame(); hold=42 if k in ('g','Down') else 22

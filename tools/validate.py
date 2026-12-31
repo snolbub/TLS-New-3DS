@@ -1,11 +1,17 @@
 #!/usr/bin/env python3
 """Source-only checks and an isolated installer test (no game assets)."""
 import importlib.util
+import hashlib
+import io
+from contextlib import redirect_stdout
 import json
 import math
 import struct
 from pathlib import Path
 import tempfile
+from unittest.mock import patch
+from types import SimpleNamespace
+from cia_test_install import install_test_cia
 from azahar_test_config import seed_test_config
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -72,15 +78,37 @@ with tempfile.TemporaryDirectory() as td:
     with __import__("wave").open(str(tmp/"metadata/silence.wav"),"rb") as w:
         assert w.readframes(w.getnframes())==bytes(44100*4)
     cia=tmp/"fake.cia"
-    start=0x2100
+    # Fixed makerom test layout, fabricated TMD and NCCH payload, no keys.
+    tmd_start=0x20c0
+    tmd_size=0x140+0xc4+64*0x24+0x30
+    start=(tmd_start+tmd_size+63)&~63
     b=bytearray(start+0x200)
-    struct.pack_into("<IHHIIIIQ",b,0,0x2020,0,0,64,64,64,0,0x200)
+    struct.pack_into("<IHHIIIIQ",b,0,0x2020,0,0,64,64,tmd_size,0,0x200)
     b[32]=0x80
     b[start+0x100:start+0x104]=b"NCCH"
     struct.pack_into("<Q",b,start+0x118,cia_smoke.TITLE_ID)
+    struct.pack_into(">I",b,tmd_start,0x10004)
+    body=tmd_start+0x140
+    struct.pack_into(">Q",b,body+0x4c,cia_smoke.TITLE_ID)
+    struct.pack_into(">H",b,body+0x9e,1)
+    record=body+0xc4
+    chunk=record+64*0x24
+    struct.pack_into(">HH",b,record,0,1)
+    struct.pack_into(">IHHQ",b,chunk,0,0,0,0x200)
+    b[chunk+0x10:chunk+0x30]=hashlib.sha256(b[start:]).digest()
+    b[record+4:record+0x24]=hashlib.sha256(b[chunk:chunk+0x30]).digest()
+    b[body+0xa4:body+0xc4]=hashlib.sha256(b[record:chunk]).digest()
     cia.write_bytes(b)
-    assert cia_smoke.inspect(cia)["content_size"]==0x200
-    for bad in (b[:-1],b[:32]+b"\xC0"+b[33:],b[:start+0x100]+b"FAIL"+b[start+0x104:]):
+    info=cia_smoke.inspect(cia)
+    assert info["content_size"]==0x200
+    assert info["content_sha256"]==hashlib.sha256(b[start:]).hexdigest()
+    # Payload, TMD info records, and chunk table each have independent hashes.
+    damaged=[]
+    for offset in (start+0x1ff,record+0x28,chunk+0x1f):
+        corrupt=bytearray(b)
+        corrupt[offset]^=1
+        damaged.append(corrupt)
+    for bad in (b[:-1],b[:32]+b"\xC0"+b[33:],b[:start+0x100]+b"FAIL"+b[start+0x104:],*damaged):
         cia.write_bytes(bad)
         try:
             cia_smoke.inspect(cia)
@@ -88,4 +116,27 @@ with tempfile.TemporaryDirectory() as td:
             pass
         else:
             raise AssertionError("malformed CIA structure unexpectedly accepted")
-print("PASS: synthetic CIA metadata and structural checks")
+    # Mock only the external install process; validate exact installed bytes.
+    # No fabricated package is passed to a real emulator.
+    cia.write_bytes(b)
+    for tamper in (False, True):
+        home=tmp/("bad-home" if tamper else "good-home")
+        logs=home/"logs"
+        logs.mkdir(parents=True)
+        env={"HOME":str(home),"XDG_DATA_HOME":str(home/".local/share")}
+        app=home/".local/share/azahar-emu/sdmc/title/00040000/0ff2a100/content/00000000.app"
+        def fake_install(*args, **kwargs):
+            app.parent.mkdir(parents=True)
+            payload=bytearray(b[start:])
+            if tamper: payload[-1]^=1
+            app.write_bytes(payload)
+            kwargs["stdout"].write("Mock installer returned success\n")
+            return SimpleNamespace(returncode=0)
+        with patch("cia_test_install.subprocess.run",side_effect=fake_install), redirect_stdout(io.StringIO()):
+            try:
+                result=install_test_cia(Path("/mock/azahar"),cia,home,logs,env)
+            except RuntimeError:
+                assert tamper
+            else:
+                assert not tamper and result==app
+print("PASS: synthetic CIA metadata, TMD hashes, and installed-content negative controls")

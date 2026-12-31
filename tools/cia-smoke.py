@@ -5,13 +5,12 @@ This is a structural check, not signature verification or hardware certification
 No game data, keys, or system artwork is used.
 """
 import argparse
-import hashlib
 from pathlib import Path
 import struct
 import wave
 import zlib
 
-TITLE_ID = 0x000400000FF2A100
+from cia_test_install import TITLE_ID, inspect
 
 def png(path, width, height):
     # Original geometric test pattern, with a transparent-free RGB background.
@@ -52,28 +51,6 @@ SystemControlInfo:
   StackSize: 0x40000
   RemasterVersion: 0
 """)
-
-def inspect(path):
-    data=path.read_bytes()
-    def require(condition, message):
-        if not condition:
-            raise ValueError(message)
-    def align(n):
-        return (n+63)&~63
-    require(len(data)>=0x2020,"truncated CIA header")
-    header,kind,version,cert,ticket,tmd,meta,content=struct.unpack_from("<IHHIIIIQ",data)
-    require(header==0x2020 and kind==version==0,"unexpected CIA header")
-    require(min(cert,ticket,tmd)>0 and content>=0x200,"missing section")
-    require(data[32]==0x80 and not any(data[33:header]),"expected only content index zero")
-    start=align(align(align(align(header)+cert)+ticket)+tmd)
-    end=start+content
-    require(end<=len(data),"truncated content")
-    if meta:
-        require(align(end)+meta<=len(data),"truncated metadata")
-    require(data[start+0x100:start+0x104]==b"NCCH","missing unencrypted NCCH")
-    require(struct.unpack_from("<Q",data,start+0x118)[0]==TITLE_ID,"unexpected program ID")
-    return {"size":len(data),"content_size":content,"title_id":f"{TITLE_ID:016x}",
-            "sha256":hashlib.sha256(data).hexdigest()}
 
 if __name__=="__main__":
     p=argparse.ArgumentParser(description=__doc__)

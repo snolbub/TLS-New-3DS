@@ -53,6 +53,7 @@ jobs:
                 --out /workspaces/tls/build/cia-probe --only diagnostic.rb --only atlas_extended.rb \
                 --only save_roundtrip.rb --only audio_lifecycle.rb --only audio_interruption.rb \
                 --install-test-cia --hle-dsp-fixture --timeout 120 --require-native
+              xvfb-run -a -s "-screen 0 1280x900x24" bash -c "python3 /workspaces/tls/tools/run-input-probe.py --azahar /opt/tools/azahar/AppRun --runtime /workspaces/tls/build/cia-smoke/runtime-test.cia --out /workspaces/tls/build/cia-input --display \$DISPLAY --install-test-cia --v10"
             ' 2>&1 | tee build/cia-smoke.log
       - if: always()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
@@ -67,5 +68,6 @@ jobs:
             build/input-v10/
             build/save-restart/
             build/cia-probe/
+            build/cia-input/
           if-no-files-found: ignore
           retention-days: 14

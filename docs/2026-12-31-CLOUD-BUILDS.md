@@ -479,3 +479,53 @@ nine audio lifecycle gates (pitch ratio 3.0), six ME gates (BGM held
 no resurrection). Static validation, Python compilation, diff checks
 and CLI negative control also passed. The expanded installed CIA suite
 is not yet verified; next cloud build runs it against the installed NCCH.
+
+## Expanded installed CIA suite: green
+
+Run https://github.com/snolbub/TLS-New-3DS/actions/runs/53014122038,
+commit b1ebf68fb6cc7492a330322a7c85334251648046: static and full
+runtime jobs succeeded; baseline gates_exit=0, 24 map cycles, 48.77
+guest FPS, not hardware FPS. CIA test package 7,061,440 bytes,
+content 7,031,808 bytes, test title 000400000ff2a100, reported CIA hash
+0fdc2fdc24f73d89f16cfa31f41c6500ada8378aefe9075218bd8b15f99e81a3.
+CIA_STRUCTURE PASS, CIA_INSTALL PASS, CIA_PROBES PASS on the six
+selected scripts. Downloaded artifact 18351555030 (24,812,577 bytes),
+CRC verified, ZIP SHA256
+94aef3c33c9b71c6555c6b8e7febb7ba165c89cc9fa93047687a31e23f3db89a.
+3dsx SHA256 independently matched prior green binary
+96c6e2a43fb31f4677dd292788a549f9bab6d88270516253d37f88ac2f06247a.
+CIA not distributed; its package hash is reported by CI, not independently
+downloaded.
+
+Installed-title five diagnostic markers and all 12 mixed-map markers
+passed. Save table, 222-byte Marshal data, restart and host hash passed
+(d618f4a7f872a2b0780bee516a2457536e93132deb908001163b81fe1ce28118).
+All nine audio lifecycle gates passed, pitch ratio 2.988. All six ME
+tests passed: BGM held 1.0599 -> 1.1479 s, BGS advanced
+0.567 -> 0.9875 s, natural resume 2.1452 s, explicit stop resume
+1.7537 s, replacement held 1.2 s, no resurrection. These are synthetic
+Azahar HLE API/position tests, not a physical DSP or game audio test.
+
+### Follow-up: verify content integrity and installed input
+
+Added a shared install helper and strict single-content test CIA
+integrity checks, based on pinned makerom-v0.19.0 tmd.h and tmd.c:
+RSA2048-SHA256 test TMD layout, title ID, content count/index/size,
+unencrypted flag, info record hash, chunk hash, and actual payload
+digest. After installation require the emulator's installed APP bytes
+and size to equal that verified NCCH. This checks integrity, NOT
+authenticity/signature trust or console compatibility. Added synthetic
+negative controls for truncated data, invalid content index/NCCH,
+corrupt payload, info record and chunk table; mocked install success
+with mutated output is rejected. All static tests, syntax checks and
+Python compilation passed. Actual makerom archive and installed
+payload matching still need the new cloud gate.
+
+New separate installed-CIA v10 navigation test uses its own fresh
+profile, validates the package before install, and performs real X11
+D-pad, Circle Pad, face-button and shoulder injections. Local 3dsx
+control with updated runner and verified binary passed 12/12 triggers,
+seven DOWN repeat events, all releases and direction checks. Installed
+CIA input/focus, integrity check and full suite remain pending the next
+cloud run. Physical New 3DS profile, APT suspend/resume, actual hardware
+DSP and performance remain unverified. No proprietary materials included.

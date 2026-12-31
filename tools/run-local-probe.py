@@ -13,6 +13,7 @@ import sys
 import tempfile
 import time
 from azahar_test_config import seed_test_config
+from cia_test_install import install_test_cia
 ROOT = Path(__file__).resolve().parents[1]
 P = argparse.ArgumentParser(description=__doc__)
 P.add_argument("--azahar", type=Path, required=True, help="Azahar binary or extracted AppRun")
@@ -48,17 +49,7 @@ with tempfile.TemporaryDirectory(prefix="tls-azahar-") as work:
     subprocess.run([sys.executable,str(ROOT/"tools/probe-assets.py"),str(game/"Audio/BGM")],check=True)
     runtime=ARGS.runtime.resolve()
     if ARGS.install_test_cia:
-        with (out/"cia-install.log").open("w") as log:
-            completed=subprocess.run([str(ARGS.azahar.resolve()),"--install",str(runtime)],
-                                     env=env,stdout=log,stderr=subprocess.STDOUT,timeout=90)
-        install_log=(out/"cia-install.log").read_text(errors="replace")
-        print(install_log,end="")
-        installed=list((home/".local/share/azahar-emu").glob(
-            "**/title/00040000/0ff2a100/content/*.app"))
-        if completed.returncode or len(installed)!=1:
-            sys.exit("CIA_INSTALL FAIL: expected one installed test title")
-        print("CIA_INSTALL PASS")
-        runtime=installed[0]
+        runtime=install_test_cia(ARGS.azahar,runtime,home,out,env)
     cases=[("probe.rb","tls-probe.txt","TLS_PROBE COMPLETE",["TLS_TILE PASS","TLS_AUDIO PASS"],True),
            ("diagnostic.rb","diagnostic.txt","TLS_DIAGNOSTIC COMPLETE",["TLS_BITMAP PASS","TLS_SPRITE PASS"],False),
            ("atlas_pages.rb","atlas-pages.txt","TLS_PAGES COMPLETE",[f"TLS_PAGE_{i} PASS" for i in range(4)],False),

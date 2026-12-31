@@ -33,7 +33,9 @@ A separate CI-only CIA smoke step creates disposable generic metadata and
 uses the documented makerom app descriptor, checks archive structure, and
 installs and launches in a new Azahar profile. The first CIA regression
 passed installation, bitmap/sprite and B/D/A5 diagnostics; expanded
-installed-title map/audio/save testing is pending. The package is
+installed-title mixed map, save restart/hash and synthetic audio lifecycle
+checks also passed. A new gate validates the TMD and installed NCCH
+content hashes and drives real emulated controls. The package is
 not a release artifact: its fixed test title ID and generic access profile
 are not approved for physical installation. No CIA is uploaded until a
 reviewed device-test profile is available. The production packaging helper

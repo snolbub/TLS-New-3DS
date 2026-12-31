@@ -18,7 +18,7 @@ P.add_argument("--runtime", type=Path, required=True)
 P.add_argument("--out", type=Path, required=True)
 P.add_argument("--timeout", type=int, default=120)
 P.add_argument("--require-native", action="store_true", help="Fail if native tile/audio capabilities fail")
-P.add_argument("--only", choices=["probe.rb","diagnostic.rb","atlas_pages.rb","save_roundtrip.rb","atlas_extended.rb","atlas_animation.rb"], help="Run one probe")
+P.add_argument("--only", choices=["probe.rb","diagnostic.rb","atlas_pages.rb","save_roundtrip.rb","atlas_extended.rb","atlas_animation.rb","audio_formats.rb","audio_mp3.rb"], help="Run one probe")
 P.add_argument("--hle-dsp-fixture", action="store_true", help="Use generated non-executable DSP1 test container in isolated Azahar HLE SD only")
 ARGS = P.parse_args()
 ARGS.out.mkdir(parents=True, exist_ok=True)
@@ -43,9 +43,16 @@ with tempfile.TemporaryDirectory(prefix="tls-azahar-") as work:
            ("save_roundtrip.rb","save-roundtrip.txt","TLS_SAVE COMPLETE",["TLS_SAVE_TABLE PASS","TLS_SAVE_DATA PASS"],False),
            ("save_restart.rb","save-restart.txt","TLS_RESTART COMPLETE",["TLS_SAVE_RESTART PASS"],False),
            ("atlas_extended.rb","atlas-extended.txt","TLS_MIXED COMPLETE",[],False),
-           ("atlas_animation.rb","atlas-animation.txt","TLS_FRAME COMPLETE",[],False)]
+           ("atlas_animation.rb","atlas-animation.txt","TLS_FRAME COMPLETE",[],False),
+           ("audio_formats.rb","audio-formats.txt","TLS_OGG COMPLETE",["TLS_OGG_POSITION PASS","TLS_OGG_BGS PASS"],False),
+           ("audio_mp3.rb","audio-mp3.txt","TLS_MP3 COMPLETE",["TLS_MP3_POSITION PASS","TLS_MP3_BGS PASS"],False)]
     for script,result,sentinel,expects,hires in cases:
+        if script in ("audio_formats.rb","audio_mp3.rb") and not ARGS.only:continue
         if ARGS.only and script != ARGS.only and not (ARGS.only == "save_roundtrip.rb" and script == "save_restart.rb"): continue
+        if script in ("audio_formats.rb","audio_mp3.rb"):
+            fmt,encoder=("ogg","libvorbis") if script=="audio_formats.rb" else ("mp3","libmp3lame")
+            audio=game/"Audio/BGM"
+            subprocess.run(["ffmpeg","-hide_banner","-loglevel","error","-y","-i",str(audio/"tone.wav"),"-c:a",encoder,str(audio/("tone."+fmt))],check=True)
         config=json.loads((ROOT/"tests/rgss3/mkxp.json").read_text())
         config.update(customScript=script,enableHires=hires)
         (game/"mkxp.json").write_text(json.dumps(config))
@@ -76,4 +83,6 @@ with tempfile.TemporaryDirectory(prefix="tls-azahar-") as work:
                     except subprocess.TimeoutExpired:proc.kill();proc.wait()
         runtime_log=base/"mkxp-stderr.txt"
         if runtime_log.exists():shutil.copy(runtime_log,out/(result+".runtime.log"))
+        azahar_log=home/".local/share/azahar-emu/log/azahar_log.txt"
+        if azahar_log.exists():shutil.copy(azahar_log,out/(result+".emulator.log"))
 sys.exit(1 if failed else 0)

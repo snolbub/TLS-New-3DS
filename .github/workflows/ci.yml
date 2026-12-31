@@ -28,7 +28,7 @@ jobs:
       fail-fast: false
       max-parallel: 2
       matrix:
-        variant: [both, both-ogg]
+        variant: [both-mp3]
     env:
       TLS_EXPERIMENTAL_RUNTIME: ${{ matrix.variant }}
     steps:
@@ -36,8 +36,8 @@ jobs:
         with:
           submodules: recursive
           persist-credentials: false
-      - if: matrix.variant == 'both-ogg'
-        run: sudo apt-get update && sudo apt-get install -y ffmpeg libvorbis-dev pkg-config
+      - if: matrix.variant == 'both-ogg' || matrix.variant == 'both-mp3'
+        run: sudo apt-get update && sudo apt-get install -y ffmpeg libvorbis-dev libmpg123-dev pkg-config
       - run: bash tools/build-and-test.sh
       - if: always()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9

@@ -1,0 +1,259 @@
+diff --git a/3ds/CMakeLists.txt b/3ds/CMakeLists.txt
+index 8f731c9..627793a 100644
+--- a/3ds/CMakeLists.txt
++++ b/3ds/CMakeLists.txt
+@@ -149,6 +149,19 @@ else()
+   message(WARNING "TLS native Vorbis unavailable; PCM WAV only")
+ endif()
+ 
++# Optional native MPEG audio portlib. Missing library is reported by
++# the explicit MP3 playback gate, not silently counted as support.
++find_path(TLS_MPG123_INCLUDE_DIR mpg123.h HINTS "$ENV{DEVKITPRO}/portlibs/3ds/include")
++find_library(TLS_MPG123_LIBRARY mpg123 HINTS "$ENV{DEVKITPRO}/portlibs/3ds/lib")
++if(TLS_MPG123_INCLUDE_DIR AND TLS_MPG123_LIBRARY)
++  target_compile_definitions(mkxp-z PRIVATE TLS_HAVE_MP3)
++  target_include_directories(mkxp-z SYSTEM PRIVATE "${TLS_MPG123_INCLUDE_DIR}")
++  target_link_libraries(mkxp-z PRIVATE "${TLS_MPG123_LIBRARY}" m)
++  message(STATUS "TLS native MP3 enabled")
++else()
++  message(WARNING "TLS native MP3 unavailable; WAV/Vorbis fallback only")
++endif()
++
+ ctr_generate_smdh(mkxp-z.smdh
+   NAME "mkxp-z-3ds"
+   DESCRIPTION "RPG Maker XP runtime (mkxp-z)"
+diff --git a/3ds/platform/audio3ds.cpp b/3ds/platform/audio3ds.cpp
+index b39005f..9f60f6e 100644
+--- a/3ds/platform/audio3ds.cpp
++++ b/3ds/platform/audio3ds.cpp
+@@ -131,7 +131,7 @@ struct AudioPrivate {
+         OpenAudio opener;
+         try{shState->fileSystem().openRead(opener,name);}
+         catch(...){std::fprintf(stderr,"TLS audio: cannot open audio source\n");return;}
+-        if(!opener.source){std::fprintf(stderr,"TLS audio: unsupported audio source (WAV/Vorbis supported when available)\n");return;}
++        if(!opener.source){std::fprintf(stderr,"TLS audio: unsupported audio source (WAV/Vorbis/MP3 supported when available)\n");return;}
+         auto &v=voices[i];
+         if(!std::isfinite(pos)||pos<0)pos=0;
+         const double frame=pos*opener.stream->rate();
+diff --git a/3ds/platform/mp3decoder.h b/3ds/platform/mp3decoder.h
+new file mode 100644
+index 0000000..72f319b
+--- /dev/null
++++ b/3ds/platform/mp3decoder.h
+@@ -0,0 +1,120 @@
++// SPDX-License-Identifier: GPL-2.0-or-later
++// Streaming MPEG audio via the optional mpg123 portlib. All I/O uses Source;
++// decoder buffers and the frame index are bounded, no full PCM preload.
++#pragma once
++#include "pcmwave.h"
++#include <climits>
++#include <cstdio>
++#include <limits>
++#include <mpg123.h>
++namespace TLSAudio {
++class Mp3 {
++    Source *src=nullptr;
++    mpg123_handle *handle=nullptr;
++    uint64_t offset=0,frames=0,cursor=0;
++    unsigned hz=0,chans=0;
++    static ssize_t readCb(void *opaque,void *dst,size_t bytes){
++        auto &self=*static_cast<Mp3*>(opaque);
++        if(bytes>static_cast<size_t>(std::numeric_limits<ssize_t>::max()))return -1;
++        const size_t got=self.src->read(dst,bytes);
++        self.offset+=got;return static_cast<ssize_t>(got);
++    }
++    static off_t seekCb(void *opaque,off_t off,int whence){
++        auto &self=*static_cast<Mp3*>(opaque);
++        uint64_t base=0;
++        if(whence==SEEK_CUR)base=self.offset;
++        else if(whence==SEEK_END)base=self.src->size();
++        else if(whence!=SEEK_SET)return -1;
++        uint64_t dest;
++        if(off<0){
++            const uint64_t n=static_cast<uint64_t>(-(off+1))+1;
++            if(n>base)return -1;
++            dest=base-n;
++        }else{
++            if(static_cast<uint64_t>(off)>UINT64_MAX-base)return -1;
++            dest=base+static_cast<uint64_t>(off);
++        }
++        if(dest>self.src->size() || dest>static_cast<uint64_t>(std::numeric_limits<off_t>::max())
++          || !self.src->seek(dest))return -1;
++        self.offset=dest;return static_cast<off_t>(dest);
++    }
++    bool currentFormat()const{
++        long rate=0;int channels=0,encoding=0;
++        return mpg123_getformat(handle,&rate,&channels,&encoding)==MPG123_OK &&
++            rate==static_cast<long>(hz) && channels==static_cast<int>(chans) &&
++            encoding==MPG123_ENC_SIGNED_16;
++    }
++public:
++    Mp3()=default;
++    Mp3(const Mp3&)=delete;
++    Mp3& operator=(const Mp3&)=delete;
++    ~Mp3(){close();}
++    void close(){
++        if(handle){mpg123_close(handle);mpg123_delete(handle);}
++        handle=nullptr;src=nullptr;offset=frames=cursor=0;hz=chans=0;
++    }
++    bool open(Source &s){
++        close();
++        if(s.size()>static_cast<uint64_t>(std::numeric_limits<off_t>::max()) || !s.seek(0))return false;
++        unsigned char head[3];
++        if(s.read(head,3)!=3 || (std::memcmp(head,"ID3",3)!=0 &&
++            !(head[0]==0xff && (head[1]&0xe0)==0xe0)) || !s.seek(0))return false;
++        // The public audio object serializes creation/use under its mutex.
++        static const bool initialized=mpg123_init()==MPG123_OK;
++        if(!initialized)return false;
++        int error=0;handle=mpg123_new(nullptr,&error);
++        if(!handle)return false;
++        src=&s;
++        if(mpg123_param(handle,MPG123_ADD_FLAGS,MPG123_QUIET,0)!=MPG123_OK ||
++           mpg123_param(handle,MPG123_INDEX_SIZE,512,0)!=MPG123_OK ||
++           mpg123_format_none(handle)!=MPG123_OK){close();return false;}
++        const long *rates=nullptr;size_t nrates=0;mpg123_rates(&rates,&nrates);
++        for(size_t i=0;i<nrates;++i)
++            if(mpg123_format(handle,rates[i],MPG123_MONO|MPG123_STEREO,MPG123_ENC_SIGNED_16)!=MPG123_OK){close();return false;}
++        if(mpg123_replace_reader_handle(handle,readCb,seekCb,nullptr)!=MPG123_OK ||
++           mpg123_open_handle(handle,this)!=MPG123_OK){close();return false;}
++        long rate=0;int channels=0,encoding=0;
++        if(mpg123_getformat(handle,&rate,&channels,&encoding)!=MPG123_OK ||
++           (channels!=1 && channels!=2) || rate<4000 || rate>96000 ||
++           encoding!=MPG123_ENC_SIGNED_16){close();return false;}
++        hz=static_cast<unsigned>(rate);chans=static_cast<unsigned>(channels);
++        // Exact length/seek on CBR and VBR files. This scans compressed frames,
++        // not decoded PCM, but SD startup latency needs profiling on hardware.
++        if(mpg123_scan(handle)!=MPG123_OK){close();return false;}
++        const off_t total=mpg123_length(handle);
++        if(total<=0){close();return false;}
++        frames=static_cast<uint64_t>(total);
++        if(!seek(0) || !currentFormat()){close();return false;}
++        return true;
++    }
++    unsigned channels()const{return chans;}
++    unsigned rate()const{return hz;}
++    uint64_t totalFrames()const{return frames;}
++    uint64_t position()const{return cursor;}
++    bool seek(uint64_t frame){
++        if(!handle || frame>frames || frame>static_cast<uint64_t>(std::numeric_limits<off_t>::max()))return false;
++        const off_t pos=mpg123_seek(handle,static_cast<off_t>(frame),SEEK_SET);
++        if(pos<0 || static_cast<uint64_t>(pos)!=frame)return false;
++        cursor=frame;return true;
++    }
++    size_t read(int16_t *out,size_t wanted,bool loop){
++        if(!handle || !out || wanted>SIZE_MAX/(chans*2))return 0;
++        size_t done=0;unsigned stalls=0;
++        while(done<wanted){
++            if(cursor>=frames && (!loop || !seek(0)))break;
++            const size_t count=static_cast<size_t>(std::min<uint64_t>(wanted-done,frames-cursor));
++            if(!count)break;
++            const size_t bytes=count*chans*2;size_t got=0;
++            const int result=mpg123_read(handle,reinterpret_cast<unsigned char*>(out+done*chans),bytes,&got);
++            if(got>bytes || got%(chans*2))break;
++            if(result==MPG123_NEW_FORMAT && !currentFormat())break;
++            const size_t n=got/(chans*2);cursor+=n;done+=n;
++            if(result!=MPG123_OK && result!=MPG123_NEW_FORMAT && result!=MPG123_DONE)break;
++            if(result==MPG123_DONE && cursor<frames)break; // damaged/truncated stream
++            if(n){stalls=0;continue;}
++            if(++stalls>4)break;
++        }
++        return done;
++    }
++};
++}
+diff --git a/3ds/platform/streamdecoder.h b/3ds/platform/streamdecoder.h
+index 42b58fe..90a12d7 100644
+--- a/3ds/platform/streamdecoder.h
++++ b/3ds/platform/streamdecoder.h
+@@ -13,6 +13,9 @@
+ #include <vorbis/vorbisfile.h>
+ #endif
+ #endif
++#ifdef TLS_HAVE_MP3
++#include "mp3decoder.h"
++#endif
+ namespace TLSAudio {
+ #ifdef TLS_HAVE_VORBIS
+ class Vorbis {
+@@ -123,53 +126,80 @@ class StreamDecoder {
+ #ifdef TLS_HAVE_VORBIS
+     Vorbis vorbis;
+ #endif
+-    enum class Kind {None,Wav,Vorbis};
++    #ifdef TLS_HAVE_MP3
++    Mp3 mp3;
++#endif
++    enum class Kind {None,Wav,Vorbis,Mp3};
+     Kind kind=Kind::None;
+ public:
+     bool open(Source &s){
+         kind=Kind::None;
++#ifdef TLS_HAVE_MP3
++        mp3.close();
++#endif
+ #ifdef TLS_HAVE_VORBIS
+         vorbis.close();
+ #endif
+         if(wav.open(s)){kind=Kind::Wav;return true;}
+ #ifdef TLS_HAVE_VORBIS
+         if(vorbis.open(s)){kind=Kind::Vorbis;return true;}
++#endif
++#ifdef TLS_HAVE_MP3
++        if(mp3.open(s)){kind=Kind::Mp3;return true;}
+ #endif
+         return false;
+     }
+     unsigned channels()const{
+ #ifdef TLS_HAVE_VORBIS
+         if(kind==Kind::Vorbis)return vorbis.channels();
++#endif
++#ifdef TLS_HAVE_MP3
++        if(kind==Kind::Mp3)return mp3.channels();
+ #endif
+         return kind==Kind::Wav?wav.channels():0;
+     }
+     unsigned rate()const{
+ #ifdef TLS_HAVE_VORBIS
+         if(kind==Kind::Vorbis)return vorbis.rate();
++#endif
++#ifdef TLS_HAVE_MP3
++        if(kind==Kind::Mp3)return mp3.rate();
+ #endif
+         return kind==Kind::Wav?wav.rate():0;
+     }
+     uint64_t totalFrames()const{
+ #ifdef TLS_HAVE_VORBIS
+         if(kind==Kind::Vorbis)return vorbis.totalFrames();
++#endif
++#ifdef TLS_HAVE_MP3
++        if(kind==Kind::Mp3)return mp3.totalFrames();
+ #endif
+         return kind==Kind::Wav?wav.totalFrames():0;
+     }
+     uint64_t position()const{
+ #ifdef TLS_HAVE_VORBIS
+         if(kind==Kind::Vorbis)return vorbis.position();
++#endif
++#ifdef TLS_HAVE_MP3
++        if(kind==Kind::Mp3)return mp3.position();
+ #endif
+         return kind==Kind::Wav?wav.position():0;
+     }
+     bool seek(uint64_t frame){
+ #ifdef TLS_HAVE_VORBIS
+         if(kind==Kind::Vorbis)return vorbis.seek(frame);
++#endif
++#ifdef TLS_HAVE_MP3
++        if(kind==Kind::Mp3)return mp3.seek(frame);
+ #endif
+         return kind==Kind::Wav && wav.seek(frame);
+     }
+     size_t read(int16_t *out,size_t wanted,bool loop){
+ #ifdef TLS_HAVE_VORBIS
+         if(kind==Kind::Vorbis)return vorbis.read(out,wanted,loop);
++#endif
++#ifdef TLS_HAVE_MP3
++        if(kind==Kind::Mp3)return mp3.read(out,wanted,loop);
+ #endif
+         return kind==Kind::Wav?wav.read(out,wanted,loop):0;
+     }

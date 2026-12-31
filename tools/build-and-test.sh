@@ -6,9 +6,9 @@ UP="$ROOT/upstream/rmxp3ds"
 bash "$ROOT/tools/bootstrap-upstream.sh"
 variant="${TLS_EXPERIMENTAL_RUNTIME:-0}"
 case "$variant" in
-  atlas|audio|both|1|audio-ogg|both-ogg)
+  atlas|audio|both|1|audio-ogg|both-ogg|both-mp3)
     bash "$ROOT/tools/apply-runtime-patches.sh" "$UP/runtime" "$TLS_EXPERIMENTAL_RUNTIME"
-    if [[ "$TLS_EXPERIMENTAL_RUNTIME" == both || "$TLS_EXPERIMENTAL_RUNTIME" == 1 || "$TLS_EXPERIMENTAL_RUNTIME" == both-ogg ]]; then
+    if [[ "$TLS_EXPERIMENTAL_RUNTIME" == both || "$TLS_EXPERIMENTAL_RUNTIME" == 1 || "$TLS_EXPERIMENTAL_RUNTIME" == both-ogg || "$variant" == both-mp3 ]]; then
       bash "$ROOT/tools/test-native-host.sh" "$UP/runtime"
     fi
     ;;
@@ -22,13 +22,16 @@ python3 "$ROOT/tools/probe-assets.py" "$ROOT/build/probe"
 # empty container ONLY in the smoke harness's temporary emulated SD card.
 # It is not firmware for real consoles and must never be packaged.
 python3 "$ROOT/tools/generate-hle-dsp-fixture.py" "$ROOT/build/probe/hle-dsp.test"
-if [[ "$variant" == *-ogg ]]; then
-  bash "$ROOT/tools/test-streamdecoder.sh" "$UP/runtime"
+if [[ "$variant" == *-ogg || "$variant" == both-mp3 ]]; then
+  bash "$ROOT/tools/test-streamdecoder.sh" "$UP/runtime" "$variant"
   ffmpeg -hide_banner -loglevel error -y -i "$ROOT/build/probe/tone.wav" -c:a libvorbis "$ROOT/build/probe/tone.ogg"
 fi
-if [[ "$variant" == atlas || "$variant" == both || "$variant" == 1 || "$variant" == both-ogg ]]; then
+if [[ "$variant" == atlas || "$variant" == both || "$variant" == 1 || "$variant" == both-ogg || "$variant" == both-mp3 ]]; then
   c++ -std=c++14 -Wall -Wextra -Werror -fsanitize=undefined -I"$UP/runtime/3ds/display" "$ROOT/tests/native/vxanimate_test.cpp" -o "$ROOT/build/vxanimate_test"
   "$ROOT/build/vxanimate_test"
+fi
+if [[ "$variant" == both-mp3 ]]; then
+  ffmpeg -hide_banner -loglevel error -y -i "$ROOT/build/probe/tone.wav" -c:a libmp3lame "$ROOT/build/probe/tone.mp3"
 fi
 docker build --tag tls-rmxp3ds:baseline "$UP/.devcontainer"
 run() {
@@ -60,7 +63,7 @@ import json, sys
 from pathlib import Path
 root=Path(sys.argv[1])
 config=json.loads((root/"tests/rgss3/mkxp.json").read_text())
-for stem in ("probe","diagnostic","atlas_pages","save_roundtrip","atlas_extended","atlas_animation","audio_formats"):
+for stem in ("probe","diagnostic","atlas_pages","save_roundtrip","atlas_extended","atlas_animation","audio_formats","audio_mp3"):
     c=dict(config, customScript=stem+".rb", enableHires=(stem=="probe"))
     (root/"build/probe"/(stem+".json")).write_text(json.dumps(c))
 PYCONFIG
@@ -84,8 +87,11 @@ probe atlas_pages atlas-pages TLS_PAGES
 probe save_roundtrip save-roundtrip TLS_SAVE
 probe atlas_extended atlas-extended TLS_MIXED
 probe atlas_animation atlas-animation TLS_FRAME
-if [[ "$variant" == *-ogg ]]; then
+if [[ "$variant" == *-ogg || "$variant" == both-mp3 ]]; then
   probe audio_formats audio-formats TLS_OGG --sd-file /workspaces/tls/build/probe/tone.ogg=rmxp3ds/game/Audio/BGM/tone.ogg
+fi
+if [[ "$variant" == both-mp3 ]]; then
+  probe audio_mp3 audio-mp3 TLS_MP3 --sd-file /workspaces/tls/build/probe/tone.mp3=rmxp3ds/game/Audio/BGM/tone.mp3
 fi
 
 # Smoke script prints result lines with indentation; check explicit markers.
@@ -103,23 +109,28 @@ for page in 0 1 2 3; do gate atlas-pages "TLS_PAGE_$page"; done
 # Baseline documents known missing capabilities, independent candidates gate
 # only the feature they implement, and the combined runtime requires both.
 case "$variant" in
-  atlas|both|1|both-ogg)
+  atlas|both|1|both-ogg|both-mp3)
     gate tls-probe TLS_TILE
     for sheet in B D A5; do gate diagnostic "TLS_TILE_$sheet"; done
     for sheet in A1 A2 A3 A4 A5 B C D E OVERLAY SHADOW ANIMATION; do gate atlas-extended "TLS_MIXED_$sheet"; done
     for marker in FRAME_PHASE_0 FRAME_PHASE_1 FRAME_PHASE_2 FRAME_PHASE_3 PRIORITY_ABOVE PRIORITY_BELOW LAYER_ALPHA; do gate atlas-animation "TLS_$marker"; done ;;
 esac
 case "$variant" in
-  audio|both|1|audio-ogg|both-ogg) gate tls-probe TLS_AUDIO ;;
+  audio|both|1|audio-ogg|both-ogg|both-mp3) gate tls-probe TLS_AUDIO ;;
 esac
-if [[ "$variant" == *-ogg ]]; then
+if [[ "$variant" == *-ogg || "$variant" == both-mp3 ]]; then
   gate audio-formats TLS_OGG_POSITION
   gate audio-formats TLS_OGG_BGS
+fi
+if [[ "$variant" == both-mp3 ]]; then
+  gate audio-mp3 TLS_MP3_POSITION
+  gate audio-mp3 TLS_MP3_BGS
 fi
 {
   echo "variant=$variant"
   grep -Eh '^[[:space:]]*TLS_' "$ROOT/build/"{tls-probe,diagnostic,atlas-pages,save-roundtrip,atlas-extended,atlas-animation}.log || true
-  if [[ "$variant" == *-ogg ]]; then grep -Eh "^[[:space:]]*TLS_" "$ROOT/build/audio-formats.log" || true; fi
+  if [[ "$variant" == *-ogg || "$variant" == both-mp3 ]]; then grep -Eh "^[[:space:]]*TLS_" "$ROOT/build/audio-formats.log" || true; fi
+  if [[ "$variant" == both-mp3 ]]; then grep -Eh "^[[:space:]]*TLS_" "$ROOT/build/audio-mp3.log" || true; fi
   echo "gates_exit=$failed"
   echo "Audio position is not a test of audible sound; no release certification."
 } | tee "$ROOT/build/capability.log"

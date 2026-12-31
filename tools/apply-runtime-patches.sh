@@ -8,21 +8,28 @@ pin=73ada718ebbc347f6de2761261c06d672e881185
 case "${2:-both}" in
   atlas) files=("$ROOT/patches/0001-vx-3ds-paged-atlas.patch");;
   audio|audio-ogg) files=("$ROOT/patches/0002-ndsp-pcm-streaming-draft.patch");;
-  both|1|both-ogg) files=("$ROOT/patches/0001-vx-3ds-paged-atlas.patch" "$ROOT/patches/0002-ndsp-pcm-streaming-draft.patch");;
-  *) echo "Choose atlas, audio, both, audio-ogg, or both-ogg" >&2; exit 2;;
+  both|1|both-ogg|both-mp3) files=("$ROOT/patches/0001-vx-3ds-paged-atlas.patch" "$ROOT/patches/0002-ndsp-pcm-streaming-draft.patch");;
+  *) echo "Choose atlas, audio, both, audio-ogg, both-ogg, or both-mp3" >&2; exit 2;;
 esac
 git -C "$runtime" apply --check "${files[@]}"
 git -C "$runtime" apply "${files[@]}"
 case "${2:-both}" in
-  atlas|both|1|both-ogg)
+  atlas|both|1|both-ogg|both-mp3)
     shader="$ROOT/patches/0004-vx-native-animated-shader.patch"
     git -C "$runtime" apply --check "$shader"
     git -C "$runtime" apply "$shader"
     ;;
 esac
 case "${2:-both}" in
-  audio-ogg|both-ogg)
+  audio-ogg|both-ogg|both-mp3)
     codec="$ROOT/patches/0003-ogg-vorbis-streaming-draft.patch"
+    git -C "$runtime" apply --check "$codec"
+    git -C "$runtime" apply "$codec"
+    ;;
+esac
+case "${2:-both}" in
+  both-mp3)
+    codec="$ROOT/patches/0005-mp3-streaming-draft.patch"
     git -C "$runtime" apply --check "$codec"
     git -C "$runtime" apply "$codec"
     ;;

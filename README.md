@@ -32,7 +32,7 @@ If using the source-only ZIP rather than a Git clone, run the same script; it bo
 The script builds the upstream pinned Docker environment, cross-compiles CRuby,
 SDL dependencies and the runtime, runs upstream engine/render smoke tests and
 a new RGSS3 map/audio probe in headless Azahar. The baseline records missing native capabilities without claiming release readiness.
-Set TLS_EXPERIMENTAL_RUNTIME=atlas, audio, both, or both-ogg to apply candidate patches
+Set TLS_EXPERIMENTAL_RUNTIME=atlas, audio, both, both-ogg, or both-mp3 to apply candidate patches
 and gate the corresponding features. CI runs isolated variants on push;
 artifacts are experimental even when their gates pass. Upstream smoke tests
 alone are not evidence of game compatibility. No game data or copyrighted audio is required; the probe generates a

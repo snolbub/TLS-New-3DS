@@ -142,3 +142,50 @@ but is not in already-running jobs. This is synthetic verification only;
 the original missing assets, gameplay, full-map performance, and device
 compatibility remain outstanding. Audio-only and combined OGG tasks still
 pending at this checkpoint.
+
+## Combined native WAV/Vorbis build: verified milestone
+
+Run https://github.com/snolbub/TLS-New-3DS/actions/runs/52998614532
+(source 1241d935bbf27658fdcc0bce9a1ca97b449c6c08) completed successfully:
+static, both, and both-ogg. The earlier no-fixture audio and combined
+failures reproduced the known NDSP initialization issue; no active jobs
+from those runs remain. The HLE-fixture build passed mixed A1–A5/B–E,
+overlay, shadow, save roundtrip, WAV position 0 -> 1.627891, OGG BGM
+0 -> 1.486122 and OGG BGS position 1.114558. The combined WAV-only
+artifact is 18344301157; the more capable combined Vorbis artifact is
+18344151588, ZIP 24,455,127 bytes. Downloaded and verified ZIP CRC,
+and binary length 10,745,428 bytes, SHA256 (matches the cloud report):
+770356d8264417cd3db4403de5b815f415ea74d4535fca8171fa1f4b4b254f94.
+
+On local Azahar 2127.1.1 the exact downloaded Vorbis candidate passed
+OGG BGM and BGS position tests using the isolated HLE fixture. A loopback
+PulseAudio monitor captured the synthetic tone: 845616 stereo frames
+including silence, 490498 nonzero sample values, peak magnitude 4901.
+Of 61 active 100ms windows, 21 had dominant spectral energy at 400–480 Hz
+and 31 strong energy in the expected band; best window peaked at 440 Hz.
+Azahar recorded Cubeb Audio Stream Started. This confirms actual emulator
+Vorbis output, but the capture includes timing gaps and is not proof of
+clean hardware audio or the original soundtrack. No firmware, user music
+or raw capture is committed.
+
+## MP3 decoder iteration
+
+Patch 0005 adds optional native mpg123 streaming through the existing
+Source seek/read callbacks, choosing signed 16-bit mono/stereo, scanning
+compressed frames for exact lengths and limiting the seek index to 512
+entries. No full PCM preload. Full compressed scan at open trades latency
+for exact looping; physical SD access still needs profiling. Missing
+3ds-mpg123 portlib is reported and must fail the MP3 gate rather than
+counting as support.
+
+Host C++14 UBSan test: generated PCM WAV, mono/stereo OGG, CBR mono MP3
+and VBR stereo MP3 all passed read/seek/EOF/loop with nonzero samples.
+Local scan of 53 supplied MP3s: 53 accepted and 53 read/seek/EOF/loop
+verified; 51 showed nonzero sample windows, 2 did not in the sampled
+windows (not conclusive that the entire file is silent). Host scan wall
+time about 0.196s, NOT a device benchmark. Applied all five patches to
+the reconstructed pinned source subset; static shell/Python, v10, native
+host atlas geometry and PCM8/PCM16 tests passed. The new targeted both-mp3
+cloud build includes original WAV/Vorbis gates, mixed-map/animation,
+save roundtrip, and MP3 initial seek/BGM/BGS position tests. Native compiled
+MP3 playback is pending. Do not claim CIA or hardware support yet.

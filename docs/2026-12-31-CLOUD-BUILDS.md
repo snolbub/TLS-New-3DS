@@ -529,3 +529,60 @@ seven DOWN repeat events, all releases and direction checks. Installed
 CIA input/focus, integrity check and full suite remain pending the next
 cloud run. Physical New 3DS profile, APT suspend/resume, actual hardware
 DSP and performance remain unverified. No proprietary materials included.
+
+## CIA content integrity and installed controls: green
+
+Run https://github.com/snolbub/TLS-New-3DS/actions/runs/53016398154,
+commit 27d8ea3c4743a9d1a28c132cc42af9276fc5c507: static and complete
+native runtime jobs succeeded, gates_exit=0, map-stress 48.74 guest FPS.
+CIA structure including TMD info/chunk/content digests passed. Package
+7,061,440 bytes, NCCH 7,031,808 bytes, title 000400000ff2a100,
+content ID 34eaaffa. Reported CIA SHA256
+7ca3a89ed3fb68b44943c187ba2dc18b10656fe2354976b938db9f9329d43c64;
+NCCH SHA256 f485ff438c6987b4f763bc983a8cb90442d0f9f54ffd085c5018ab009d63f494.
+Two independent disposable installs matched the exact NCCH digest.
+CIA_PROBES PASS all six map/save/audio scripts; installed CIA input
+12/12 triggers, six DOWN repeats, correct direction and releases.
+No hardware install or trust/signature verification claimed.
+
+## Audio continuity regression: API passes but captured signal does not
+
+New synthetic audio_continuity.rb plays each format for 300 frames,
+starts near the loop boundary, distinguishes WAV 440 Hz, OGG 660 Hz
+(150% pitch), MP3 220 Hz (50% pitch). Two local Azahar 2127.1.1 tests on
+the previously verified 3dsx SHA256
+96c6e2a43fb31f4677dd292788a549f9bab6d88270516253d37f88ac2f06247a
+passed each guest loop/position gate: 297/297/298 advances, zero zero
+positions, wraps all true. But separate PulseAudio PCM signal checks
+failed. First capture 1,505,730 stereo frames:
+WAV 54 dominant 100ms windows, longest missing-band 200ms / low-power
+50ms; OGG 49, 300ms / 100ms; MP3 51, 200ms / 30ms.
+Retry with PULSE_LATENCY_MSEC=150: 1,568,697 frames; WAV 60, 300ms /
+0ms; OGG 56, 200ms / 0ms; MP3 55, 200ms / 50ms. Missing band is not
+necessarily silence; FFT inspection of some missing windows shows
+strong energy near DC/10–30 Hz rather than the expected tone. Host
+emulator stderr reports pipe creation failure for timer ("scheduling
+broken") and PulseAudio has restricted system bus access. These
+observations demonstrate a reproducible local audible-output fidelity
+gap; they do not isolate runtime vs HLE DSP vs host audio scheduling.
+Do not certify smooth audio.
+
+The continuity checker tests sustained tone dominance and 10ms
+low-power gaps, with explicit ordered codec phases and positive,
+intentional-gap, and silence controls. Source/static validation,
+Python compile and shell syntax passed. CI now runs the test with a
+separate PulseAudio null sink, private UNIX socket and pinned Azahar
+2126.2 to compare against the local environment. Guest loop checks
+remain hard gates. Actual signal checks are explicitly diagnostic
+(nonblocking with warning on failure), pending isolation of the root
+cause and calibration. Raw synthetic PCM is never uploaded, and no
+game audio is used. Next inspect cloud signal metrics and compare
+independent capture environments; if both show corruption, investigate
+runtime NDSP queue/decoder scheduling and HLE resampling rather than
+guessing a hardware fix. Real New 3DS audio still unverified.
+
+Preserved latest green artifact 18352060810, 24,816,922-byte ZIP,
+CRC verified and SHA256 independently checked:
+04fe61b98511fd0547943950a7f9c8b764eea6b4f1f670bde21319a551db5875.
+3dsx SHA256 matched previous green runtime
+96c6e2a43fb31f4677dd292788a549f9bab6d88270516253d37f88ac2f06247a.

@@ -140,3 +140,31 @@ with tempfile.TemporaryDirectory() as td:
             else:
                 assert not tamper and result==app
 print("PASS: synthetic CIA metadata, TMD hashes, and installed-content negative controls")
+
+# Positive and negative controls for continuous ordered codec phases.
+# Use synthetic stereo signals only; no game content or captures.
+spec=importlib.util.spec_from_file_location("continuity",ROOT/"tools/check-audio-continuity.py")
+continuity=importlib.util.module_from_spec(spec)
+spec.loader.exec_module(continuity)
+with tempfile.TemporaryDirectory() as td:
+    pcm=Path(td)/"fixture.pcm"
+    chunks=[]
+    for _,hz in continuity.PHASES:
+        tone=bytes().join(struct.pack("<hh",v,v) for v in (
+            int(5000*math.sin(2*math.pi*hz*i/continuity.capture.RATE))
+            for i in range(continuity.capture.RATE)))
+        chunks.append(tone*2)
+    silence=bytes(continuity.capture.RATE*4//2)
+    pcm.write_bytes(silence+silence.join(chunks)+silence)
+    _,metrics=continuity.report(pcm,min_windows=15,max_gap_ms=100)
+    assert all(row[1] for row in metrics),metrics
+    broken=bytearray(chunks[1])
+    a=continuity.capture.RATE*4//2
+    broken[a:a+len(silence)]=silence
+    pcm.write_bytes(silence+silence.join((chunks[0],broken,chunks[2]))+silence)
+    _,metrics=continuity.report(pcm,min_windows=15,max_gap_ms=100)
+    assert metrics[0][1] and not metrics[1][1] and metrics[2][1],metrics
+    pcm.write_bytes(silence*4)
+    _,metrics=continuity.report(pcm,min_windows=3)
+    assert not any(row[1] for row in metrics),metrics
+print("PASS: PCM continuity, intentional-gap and silence controls")

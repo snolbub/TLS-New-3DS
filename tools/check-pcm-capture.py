@@ -13,7 +13,7 @@ import sys
 RATE = 44100
 WINDOW = RATE // 10
 
-def assess(path, expected):
+def assess(path, expected, timeline=None):
     hann = [0.5-0.5*math.cos(2*math.pi*i/(WINDOW-1)) for i in range(WINDOW)]
     # Window length is exactly 100 ms, so DFT bins are 10 Hz apart.
     # Include adjacent Hann bins and modest playback-timing variation.
@@ -38,6 +38,7 @@ def assess(path, expected):
             if len(samples)!=WINDOW*2:
                 break
             x=[(samples[i]+samples[i+1])/2 for i in range(0,len(samples),2)]
+            if timeline is not None: timeline.append({hz:0.0 for hz in expected})
             if sum(v*v for v in x)/WINDOW<100:
                 if active:gap+=1
                 continue
@@ -55,6 +56,7 @@ def assess(path, expected):
                         prev,prev2=v+coeff*prev-prev2,prev
                     power+=max(0,prev*prev+prev2*prev2-coeff*prev*prev2)
                 ratio=min(1.0,2*power/(WINDOW*total))
+                if timeline is not None: timeline[-1][hz]=ratio
                 strongest[hz]=max(strongest[hz],ratio)
                 if ratio>0.5:
                     counts[hz]+=1

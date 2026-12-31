@@ -31,7 +31,9 @@ New 3DS performance and full user-local compatibility remain unverified.
 
 A separate CI-only CIA smoke step creates disposable generic metadata and
 uses the documented makerom app descriptor, checks archive structure, and
-attempts installation and launch in a new Azahar profile. The package is
+installs and launches in a new Azahar profile. The first CIA regression
+passed installation, bitmap/sprite and B/D/A5 diagnostics; expanded
+installed-title map/audio/save testing is pending. The package is
 not a release artifact: its fixed test title ID and generic access profile
 are not approved for physical installation. No CIA is uploaded until a
 reviewed device-test profile is available. The production packaging helper

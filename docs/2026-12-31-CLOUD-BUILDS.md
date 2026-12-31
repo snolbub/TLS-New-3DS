@@ -429,3 +429,53 @@ makerom, Azahar install and diagnostic launch remain pending cloud run.
 Next: inspect the package step's logs, fix any generation/installation
 blockers, then review the actual New 3DS access profile and runtime SD
 mount assumptions before considering a device-test CIA.
+
+## First CIA installation and launch verified in Azahar
+
+Run https://github.com/snolbub/TLS-New-3DS/actions/runs/53011016484,
+commit 0a2d639ff297a6896628e3fbff68870473d8932b: static and combined runtime
+jobs succeeded, including the disposable CIA step. Full baseline gates
+passed (gates_exit=0, 24 mixed-map cycles, 48.74 guest FPS, 24/24 MP3
+positions active, all six ME interruption gates, save restart/hash and
+input). Inspected actual unobstructed map-stress screenshot, showing
+blue terrain and overlays.
+
+makerom generated a 7,061,440-byte test CIA, content 7,031,808 bytes,
+title 000400000ff2a100, SHA256 reported by CI
+eed784a3d4bdb6fe5951c1fa75a9d27b0e665883d38443e625037980c33b80dd.
+CIA_STRUCTURE PASS, Azahar "Installed CIA successfully.", CIA_INSTALL PASS.
+Installed content's emulator log confirms Program ID 000400000FF2A100.
+Actual installed-title diagnostic: bitmap, sprite, B, D and A5 tiles PASS,
+TLS_DIAGNOSTIC COMPLETE. Package bytes were intentionally not uploaded
+so package SHA was not independently recalculated; this is emulator-only
+verification, not a reviewed hardware install. The emulator explicitly
+reports ConfigureNew3DSCPU as unimplemented, so no CPU clock or real
+console memory-profile claim is justified.
+
+Downloaded artifact 18350195230 (24,791,578 bytes), CRC verified,
+ZIP SHA256 96b9485cc6f0380e15371ebd747f1339da79d233f6af9a0e4d6a15a0c18828ba.
+The recompiled .3dsx SHA256 is identical to the previous verified binary:
+96c6e2a43fb31f4677dd292788a549f9bab6d88270516253d37f88ac2f06247a.
+
+Next step expands the installed-title regression across one isolated
+emulator profile and one CIA installation: diagnostics, mixed A1–E,
+overlay/shadow/animation, save write and real process restart/hash,
+WAV/OGG/MP3 loop/fade/pitch/BGS/one-shot recovery, ME pause/resume and
+replacement. The test DSP fixture exists only in the emulator's temporary
+SD card, not the CIA or output artifacts. Multi-probe runner rejects
+unspecified CIA selections before creating any output; it fails if any
+selected script was not executed. The same suite order is used for native
+3dsx controls. Real hardware audio/APT suspend/resume and New 3DS
+memory/access profile still require validation.
+
+Local control of the expanded runner with the exact downloaded .3dsx
+exited 0. All six selected/paired scripts completed: five basic
+diagnostic gates, all 12 mixed-tile markers, three save operation gates
+plus the unchanged 222-byte SHA256
+d618f4a7f872a2b0780bee516a2457536e93132deb908001163b81fe1ce28118,
+nine audio lifecycle gates (pitch ratio 3.0), six ME gates (BGM held
+1.0746 -> 1.1479 s, BGS progressed 0.567 -> 0.9728 s, natural resume
+2.1403 s, explicit stop resume 1.7537 s, replacement held 1.2 s,
+no resurrection). Static validation, Python compilation, diff checks
+and CLI negative control also passed. The expanded installed CIA suite
+is not yet verified; next cloud build runs it against the installed NCCH.

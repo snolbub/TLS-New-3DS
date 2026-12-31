@@ -21,9 +21,14 @@ P.add_argument("--out", type=Path, required=True)
 P.add_argument("--install-test-cia", action="store_true", help="Install a disposable CI-only CIA before launching its installed content")
 P.add_argument("--timeout", type=int, default=120)
 P.add_argument("--require-native", action="store_true", help="Fail if native tile/audio capabilities fail")
-P.add_argument("--only", choices=["probe.rb","diagnostic.rb","atlas_pages.rb","save_roundtrip.rb","atlas_extended.rb","atlas_animation.rb","audio_formats.rb","audio_mp3.rb","audio_lifecycle.rb","atlas_stress.rb","audio_interruption.rb"], help="Run one probe")
+P.add_argument("--only", action="append", choices=["probe.rb","diagnostic.rb","atlas_pages.rb","save_roundtrip.rb","atlas_extended.rb","atlas_animation.rb","audio_formats.rb","audio_mp3.rb","audio_lifecycle.rb","atlas_stress.rb","audio_interruption.rb"], help="Run selected probes in suite order; repeat to select multiple")
 P.add_argument("--hle-dsp-fixture", action="store_true", help="Use generated non-executable DSP1 test container in isolated Azahar HLE SD only")
 ARGS = P.parse_args()
+selected=set(ARGS.only or [])
+if ARGS.install_test_cia and (not selected or ARGS.runtime.suffix.lower()!=".cia"):
+    P.error("--install-test-cia requires a CIA and explicit --only probes")
+if "save_roundtrip.rb" in selected:
+    selected.add("save_restart.rb")
 ARGS.out.mkdir(parents=True, exist_ok=True)
 out=ARGS.out.resolve()
 env=os.environ.copy()
@@ -43,8 +48,6 @@ with tempfile.TemporaryDirectory(prefix="tls-azahar-") as work:
     subprocess.run([sys.executable,str(ROOT/"tools/probe-assets.py"),str(game/"Audio/BGM")],check=True)
     runtime=ARGS.runtime.resolve()
     if ARGS.install_test_cia:
-        if ARGS.only!="diagnostic.rb" or runtime.suffix.lower()!=".cia":
-            P.error("--install-test-cia requires a CIA and --only diagnostic.rb")
         with (out/"cia-install.log").open("w") as log:
             completed=subprocess.run([str(ARGS.azahar.resolve()),"--install",str(runtime)],
                                      env=env,stdout=log,stderr=subprocess.STDOUT,timeout=90)
@@ -69,15 +72,17 @@ with tempfile.TemporaryDirectory(prefix="tls-azahar-") as work:
            ("atlas_stress.rb","atlas-stress.txt","TLS_STRESS COMPLETE",["TLS_STRESS_MAPS PASS","TLS_STRESS_AUDIO PASS"],False),
            ("audio_interruption.rb","audio-interruption.txt","TLS_ME COMPLETE",[f"TLS_ME_{m} PASS" for m in ("PAUSE","BGS","NATURAL_RESUME","STOP_RESUME","REPLACEMENT","NO_RESURRECT")],False)]
     save_hash=None
+    executed=set()
     for script,result,sentinel,expects,hires in cases:
-        if script in ("audio_formats.rb","audio_mp3.rb","audio_lifecycle.rb","atlas_stress.rb","audio_interruption.rb") and not ARGS.only:continue
-        if ARGS.only and script != ARGS.only and not (ARGS.only == "save_roundtrip.rb" and script == "save_restart.rb"): continue
+        if script in ("audio_formats.rb","audio_mp3.rb","audio_lifecycle.rb","atlas_stress.rb","audio_interruption.rb") and not selected:continue
+        if selected and script not in selected: continue
         if script in ("audio_formats.rb","audio_mp3.rb","audio_lifecycle.rb","atlas_stress.rb","audio_interruption.rb"):
             audio=game/"Audio/BGM"
             formats=[("ogg","libvorbis"),("mp3","libmp3lame")]
             for fmt,encoder in formats:
                 if script in ("audio_lifecycle.rb","audio_interruption.rb") or (script=="atlas_stress.rb" and fmt=="mp3") or script==("audio_formats.rb" if fmt=="ogg" else "audio_mp3.rb"):
                     subprocess.run(["ffmpeg","-hide_banner","-loglevel","error","-y","-i",str(audio/"tone.wav"),"-c:a",encoder,str(audio/("tone."+fmt))],check=True)
+        executed.add(script)
         config=json.loads((ROOT/"tests/rgss3/mkxp.json").read_text())
         config.update(customScript=script,enableHires=hires)
         (game/"mkxp.json").write_text(json.dumps(config))
@@ -123,4 +128,9 @@ with tempfile.TemporaryDirectory(prefix="tls-azahar-") as work:
                 (out/"save-hash.txt").write_text(report)
                 print(report,end="")
                 if not hash_ok:failed=True
+    if selected and executed!=selected:
+        print("PROBE_SELECTION FAIL",sorted(selected-executed))
+        failed=True
+    if ARGS.install_test_cia:
+        print("CIA_PROBES", "FAIL" if failed else "PASS", "scripts="+",".join(sorted(executed)))
 sys.exit(1 if failed else 0)

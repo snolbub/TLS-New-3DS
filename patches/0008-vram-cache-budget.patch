@@ -1,0 +1,121 @@
+diff --git a/3ds/display/gl3ds.cpp b/3ds/display/gl3ds.cpp
+index aa988ff..5ff105e 100644
+--- a/3ds/display/gl3ds.cpp
++++ b/3ds/display/gl3ds.cpp
+@@ -406,15 +406,22 @@ bool allocVram(Tex &need, C3D_Tex *out) {
+ 	for (auto &kv : st.textures)
+ 		if (kv.second.allocated && kv.second.inVram && &kv.second != &need) reclaimable += kv.second.tex.size;
+ 	if (reclaimable < (size_t)need.pw * need.ph * 4) return false;
+-	for (;;) {
+-		Tex *victim = nullptr;
+-		for (auto &kv : st.textures) {
+-			Tex &c = kv.second;
+-			if (c.allocated && c.inVram && &c != &need && (!victim || c.useSerial < victim->useSerial)) victim = &c;
+-		}
+-		if (!victim || !evictToLinear(*victim)) return false;
++	// The oldest texture may not fit in a fragmented linear heap. Try other
++	// candidates once, in LRU order, rather than abandoning a valid allocation.
++	std::vector<Tex *> victims;
++	for (auto &kv : st.textures) {
++		Tex &c = kv.second;
++		if (c.allocated && c.inVram && &c != &need) victims.push_back(&c);
++	}
++	std::sort(victims.begin(), victims.end(), [](const Tex *a, const Tex *b) {
++		if (a->useSerial != b->useSerial) return a->useSerial < b->useSerial;
++		return a->tex.size < b->tex.size;
++	});
++	for (Tex *victim : victims) {
++		if (!evictToLinear(*victim)) continue;
+ 		if (C3D_TexInitVRAM(out, need.pw, need.ph, GPU_RGBA8)) return true;
+ 	}
++	return false;
+ }
+ 
+ // Before the CPU reads or writes a texture's memory: a texture in VRAM (a render target) moves
+diff --git a/src/display/gl/texpool.cpp b/src/display/gl/texpool.cpp
+index bb38fc9..8452fca 100644
+--- a/src/display/gl/texpool.cpp
++++ b/src/display/gl/texpool.cpp
+@@ -20,6 +20,7 @@
+ */
+ 
+ #include "texpool.h"
++#include "texpoolbudget.h"
+ #include "exception.h"
+ #include "sharedstate.h"
+ #include "glstate.h"
+@@ -33,9 +34,13 @@
+ 
+ typedef std::pair<uint16_t, uint16_t> Size;
+ 
+-static uint32_t byteCount(Size &s)
++static uint64_t byteCount(Size &s)
+ {
+-	return s.first * s.second * 4;
++#ifdef __3DS__
++    return TexPoolBudget::paddedBytes(s.first, s.second);
++#else
++    return uint64_t(s.first) * s.second * 4;
++#endif
+ }
+ 
+ struct CacheNode
+@@ -63,7 +68,7 @@ struct TexPoolPrivate
+ 	const uint32_t maxMemSize;
+ 
+ 	/* Current amound of memory consumed by the cache */
+-	uint32_t memSize;
++	uint64_t memSize;
+ 
+ 	/* Current amount of TexFBOs cached */
+ 	uint16_t objCount;
+@@ -160,7 +165,14 @@ void TexPool::release(TEXFBO &obj)
+ 
+ 	Size size(obj.width, obj.height);
+ 
+-	uint32_t newMemSize = p->memSize + byteCount(size);
++	// An oversized object does not belong in the cache, even if it is empty.
++    // Leave existing useful small entries intact.
++    if (byteCount(size) > p->maxMemSize)
++    {
++        TEXFBO::fini(obj);
++        return;
++    }
++    uint64_t newMemSize = p->memSize + byteCount(size);
+ 
+ 	/* If caching this object would spill over the allowed memory budget,
+ 	 * delete least used objects until we're good again */
+diff --git a/src/display/gl/texpool.h b/src/display/gl/texpool.h
+index 132094a..aeedb32 100644
+--- a/src/display/gl/texpool.h
++++ b/src/display/gl/texpool.h
+@@ -31,7 +31,7 @@ class TexPool
+ public:
+ #ifdef __3DS__
+ 	// mkxp-z-3ds: keep fewer disposed bitmaps around (limited memory; VRAM is 6 MB)
+-	TexPool(uint32_t maxMemSize = 4000000 /* 4 MB */);
++	TexPool(uint32_t maxMemSize = 1048576 /* 1 MiB; padded RGBA8 size */);
+ #else
+ 	TexPool(uint32_t maxMemSize = 20000000 /* 20 MB */);
+ #endif
+diff --git a/src/display/gl/texpoolbudget.h b/src/display/gl/texpoolbudget.h
+new file mode 100644
+index 0000000..e46d5f7
+--- /dev/null
++++ b/src/display/gl/texpoolbudget.h
+@@ -0,0 +1,15 @@
++// SPDX-License-Identifier: GPL-2.0-or-later
++#ifndef TEXPOOLBUDGET_H
++#define TEXPOOLBUDGET_H
++#include <stdint.h>
++namespace TexPoolBudget {
++inline uint32_t paddedExtent(uint16_t n) {
++    uint32_t extent = 8;
++    while (extent < n) extent <<= 1;
++    return extent;
++}
++inline uint64_t paddedBytes(uint16_t width, uint16_t height) {
++    return uint64_t(paddedExtent(width)) * paddedExtent(height) * 4;
++}
++}
++#endif

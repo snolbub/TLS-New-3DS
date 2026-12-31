@@ -806,3 +806,23 @@ CIA resolver and audio-continuity API probes to the existing device
 suite. No new CIA binary yet; preserve prior candidate. Next verify
 new CIA install and actual output locally, repeat signal test, and
 resume full-game testing with complete private graphics data.
+
+Private real-asset audio probe on the exact new locally downloaded
+3DSX, named installation, no original game scripts or assets in public
+CI: one supplied PCM WAV (22.05kHz mono), one Vorbis OGG (48kHz stereo)
+and one MP3 (48kHz mono). Each guest position advanced 2.977 seconds
+with zero zero positions. A private PulseAudio sink was read in memory
+and only per-phase aggregate RMS retained, no original audio recording
+saved or published. After trimming startup and tail windows, WAV 23/23,
+OGG 22/22 and MP3 14/21 100ms windows had RMS >=30; all three had
+nonzero output. This verifies short real-asset decoder/output smoke
+tests, not waveform fidelity, uninterrupted music, entire game
+soundtrack, or playback on physical hardware. Natural source dynamics
+and emulator/capture timing can affect energy counts. Game launch still
+blocked by missing original artwork.
+
+Device packaging commit 02e3ccfd68a747f90e4b7a2ccfeb9e1ee755fda2
+triggered dedicated workflow 53047611546. The prior ELF/3DSX artifact
+download succeeded and packaging is still running as of this log.
+Do not cancel or duplicate it; next inspect its result and compare
+actual installed CIA PCM versus the old CIA in a fresh local profile.

@@ -1,0 +1,99 @@
+diff --git a/3ds/CMakeLists.txt b/3ds/CMakeLists.txt
+index 3159adf..bac1541 100644
+--- a/3ds/CMakeLists.txt
++++ b/3ds/CMakeLists.txt
+@@ -100,6 +100,13 @@ set(PLATFORM_SOURCES
+   display/frameprofile.cpp)
+ 
+ add_executable(mkxp-z ${UPSTREAM_SOURCES} ${PLATFORM_SOURCES})
++# Preserve libctru allocator, selecting an adaptive heap split before it runs.
++target_link_options(mkxp-z PRIVATE "-Wl,--wrap=__system_allocateHeaps")
++set(TLS_LINEAR_HEAP_MIB "48" CACHE STRING "High-memory 3DS linear heap target (48 or 64)")
++if(NOT TLS_LINEAR_HEAP_MIB MATCHES "^(48|64)$")
++  message(FATAL_ERROR "TLS_LINEAR_HEAP_MIB must be 48 or 64")
++endif()
++target_compile_definitions(mkxp-z PRIVATE TLS_LINEAR_HEAP_MIB=${TLS_LINEAR_HEAP_MIB})
+ add_dependencies(mkxp-z mkxp_embedded mkxp_git_hash)
+ set_target_properties(mkxp-z PROPERTIES CXX_STANDARD 14 CXX_EXTENSIONS ON C_STANDARD 11 C_EXTENSIONS ON)
+ target_compile_definitions(mkxp-z PRIVATE
+diff --git a/3ds/platform/heapbudget3ds.h b/3ds/platform/heapbudget3ds.h
+new file mode 100644
+index 0000000..d3f900b
+--- /dev/null
++++ b/3ds/platform/heapbudget3ds.h
+@@ -0,0 +1,23 @@
++// SPDX-License-Identifier: GPL-2.0-or-later
++#ifndef HEAPBUDGET3DS_H
++#define HEAPBUDGET3DS_H
++#include <stdint.h>
++namespace HeapBudget3DS {
++constexpr uint32_t MiB=1024u*1024u;
++constexpr uint32_t LinearTarget=48u*MiB;
++constexpr uint32_t MinNormalHeap=56u*MiB;
++constexpr uint32_t LargeLinearTarget=64u*MiB;
++constexpr uint32_t LargeMinNormalHeap=48u*MiB;
++// Zero means preserve libctru's automatic defaults, including low-memory
++// homebrew launches. Respect any explicit heap size selected by the caller.
++inline uint32_t chooseLinear(int64_t limit, int64_t used,
++                             uint32_t explicitNormal, uint32_t explicitLinear,
++                             uint32_t requestedMiB=48) {
++    if (explicitNormal || explicitLinear || limit <= 0 || used < 0 || used > limit) return 0;
++    const uint64_t remaining=uint64_t(limit-used);
++    if (requestedMiB == 64 && remaining >= uint64_t(LargeLinearTarget)+LargeMinNormalHeap)
++        return LargeLinearTarget;
++    return remaining >= uint64_t(LinearTarget)+MinNormalHeap ? LinearTarget : 0;
++}
++}
++#endif
+diff --git a/3ds/platform/main3ds.cpp b/3ds/platform/main3ds.cpp
+index b6fb6b2..c31b26b 100644
+--- a/3ds/platform/main3ds.cpp
++++ b/3ds/platform/main3ds.cpp
+@@ -34,6 +34,7 @@
+ #include "gl-fun.h"
+ #include "gamepicker.h"
+ #include "gl3ds.h"
++#include "heapbudget3ds.h"
+ #include "keybindings.h"
+ #include "rb3ds.h"
+ #include "sharedstate.h"
+@@ -41,6 +42,29 @@
+ // libctru: size of the main thread's stack (the event loop needs little).
+ extern "C" {
+ u32 __stacksize__ = 256 * 1024;
++extern u32 __ctru_heap_size;
++extern u32 __ctru_linear_heap_size;
++void __real___system_allocateHeaps(void);
++
++// Called before malloc/newlib heap initialization. Query exactly the
++// resource-limit information used by libctru itself; never allocate or log
++// here. Only high-memory launches request additional GPU-visible heap;
++// the 64 MiB diagnostic profile is explicitly opt-in and has a safe fallback.
++void __wrap___system_allocateHeaps(void) {
++    Handle reslimit = 0;
++    if (R_SUCCEEDED(svcGetResourceLimit(&reslimit, CUR_PROCESS_HANDLE))) {
++        s64 limit = 0, used = 0;
++        ResourceLimitType type = RESLIMIT_COMMIT;
++        Result maxResult = svcGetResourceLimitLimitValues(&limit, reslimit, &type, 1);
++        Result usedResult = svcGetResourceLimitCurrentValues(&used, reslimit, &type, 1);
++        svcCloseHandle(reslimit);
++        if (R_SUCCEEDED(maxResult) && R_SUCCEEDED(usedResult)) {
++            u32 selected = HeapBudget3DS::chooseLinear(limit, used, __ctru_heap_size, __ctru_linear_heap_size, TLS_LINEAR_HEAP_MIB);
++            if (selected) __ctru_linear_heap_size = selected;
++        }
++    }
++    __real___system_allocateHeaps();
++}
+ }
+ 
+ namespace {
+@@ -88,6 +112,9 @@ int main(int argc, char *argv[]) {
+ 	mkdir("sdmc:/rmxp3ds", 0777);
+ 	u32 *socBuffer = connect3dslink();
+ 	if (!socBuffer && freopen(STDERR_FILE, "w", stderr)) setvbuf(stderr, nullptr, _IONBF, 0);
++    fprintf(stderr, "RGSS3 heap: normal=%lu linear=%lu linear_free=%lu vram_free=%lu\n",
++            (unsigned long)__ctru_heap_size, (unsigned long)__ctru_linear_heap_size,
++            (unsigned long)linearSpaceFree(), (unsigned long)vramSpaceFree());
+ 
+ 	int status = 0;
+ 	bool stuck = false;

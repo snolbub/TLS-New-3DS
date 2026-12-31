@@ -1,0 +1,25 @@
+# Content from a local authorized installation must not be committed.
+local/
+game/
+games/
+sd/
+build/
+out/
+*.rvdata*
+*.rgssad
+*.rgss2a
+*.rgss3a
+*.3ds
+*.3dsx
+*.cia
+*.elf
+*.smdh
+*.bnr
+*.sav
+*.ogg
+*.oga
+*.wav
+*.mp3
+3ds_asset_inventory.txt
+3ds_compat_report.txt
+__pycache__/

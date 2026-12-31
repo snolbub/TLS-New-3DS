@@ -1,0 +1,3 @@
+[submodule "upstream/rmxp3ds"]
+	path = upstream/rmxp3ds
+	url = https://github.com/michvllni/rmxp3ds.git

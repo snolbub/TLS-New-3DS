@@ -1,0 +1,301 @@
+diff --git a/src/display/gl/tileatlasvx.cpp b/src/display/gl/tileatlasvx.cpp
+index a09e76c..d2dae17 100644
+--- a/src/display/gl/tileatlasvx.cpp
++++ b/src/display/gl/tileatlasvx.cpp
+@@ -20,6 +20,9 @@
+ */
+ 
+ #include "tileatlasvx.h"
++#ifdef __3DS__
++#include "vxatlaspage.h"
++#endif
+ 
+ #include "tilemap-common.h"
+ #include "bitmap.h"
+@@ -257,7 +260,7 @@ createShadowSet()
+ 	return surf;
+ }
+ 
+-static void doBlit(Bitmap *bm, const IntRect &src, const Vec2i &dst)
++static void doBlit(Bitmap *bm, const IntRect &src, const Vec2i &dst, int page)
+ {
+ 	/* Translate tile to pixel units */
+ 	IntRect _src(src.x*32, src.y*32, src.w*32, src.h*32);
+@@ -267,12 +270,26 @@ static void doBlit(Bitmap *bm, const IntRect &src, const Vec2i &dst)
+ 	if (!SDL_IntersectRect(&_src, &bmr, &_src))
+ 		return;
+ 
++	#ifdef __3DS__
++	const auto part = VXAtlasPage::clip(_src.y, _dst.y, _src.h, page);
++	if (!part.height) return;
++	_src.y = part.sourceY;
++	_src.h = part.height;
++	_dst.y = part.destinationY;
++#else
++	(void)page;
++#endif
+ 	GLMeta::blitRectangle(_src, _dst);
+ }
+ 
+-void build(TEXFBO &tf, Bitmap *bitmaps[BM_COUNT])
++void build(TEXFBO &tf, Bitmap *bitmaps[BM_COUNT], int page)
+ {
+-	assert(tf.width == ATLASVX_W && tf.height == ATLASVX_H);
++#ifdef __3DS__
++	assert(tf.width == ATLASVX_W && tf.height == VXAtlasPage::Height);
++	assert(page >= 0 && page < VXAtlasPage::Count);
++#else
++	assert(tf.width == ATLASVX_W && tf.height == ATLASVX_H && page == 0);
++#endif
+ 
+ 	GLMeta::blitBegin(tf, true);
+ 
+@@ -280,7 +297,11 @@ void build(TEXFBO &tf, Bitmap *bitmaps[BM_COUNT])
+ 	FBO::clear();
+ 	glState.clearColor.pop();
+ 
+-	if (rgssVer >= 3)
++	if (rgssVer >= 3
++#ifdef __3DS__
++	    && page == 3
++#endif
++	   )
+ 	{
+ 		SDL_Surface *shadow = createShadowSet();
+ 		if (tf.selfHires != nullptr) {
+@@ -305,7 +326,11 @@ void build(TEXFBO &tf, Bitmap *bitmaps[BM_COUNT])
+ 		}
+ 		else {
+ 			TEX::bind(tf.tex);
+-			TEX::uploadSubImage(shadowArea.x*32, shadowArea.y*32,
++			TEX::uploadSubImage(shadowArea.x*32, shadowArea.y*32
++#ifdef __3DS__
++			                    - page*VXAtlasPage::Height
++#endif
++			                    ,
+ 				shadow->w, shadow->h, shadow->pixels, GL_RGBA);
+ 		}
+ 		SDL_FreeSurface(shadow);
+@@ -321,7 +346,7 @@ void build(TEXFBO &tf, Bitmap *bitmaps[BM_COUNT])
+ 		{\
+ 			const IntRect &src = blits##part[i].src; \
+ 			const Vec2i &dst = blits##part[i].dst; \
+-			doBlit(bm, src, dst); \
++			doBlit(bm, src, dst, page); \
+ 		} \
+ 	}
+ 
+diff --git a/src/display/gl/tileatlasvx.h b/src/display/gl/tileatlasvx.h
+index e03017a..e3f29b7 100644
+--- a/src/display/gl/tileatlasvx.h
++++ b/src/display/gl/tileatlasvx.h
+@@ -56,7 +56,7 @@ struct Reader
+ 	                     size_t n, bool overPlayer) = 0;
+ };
+ 
+-void build(TEXFBO &tf, Bitmap *bitmaps[BM_COUNT]);
++void build(TEXFBO &tf, Bitmap *bitmaps[BM_COUNT], int page = 0);
+ 
+ void readTiles(Reader &reader, const Table &data,
+                const Table *flags, int ox, int oy, int w, int h);
+diff --git a/src/display/gl/vxatlaspage.h b/src/display/gl/vxatlaspage.h
+new file mode 100644
+index 0000000..ea6ad46
+--- /dev/null
++++ b/src/display/gl/vxatlaspage.h
+@@ -0,0 +1,21 @@
++// SPDX-License-Identifier: GPL-2.0-or-later
++#pragma once
++#include <algorithm>
++#include <cassert>
++namespace VXAtlasPage {
++constexpr int Height = 512;
++constexpr int Count = 4;
++struct Slice { int sourceY, destinationY, height; };
++inline Slice clip(int sourceY, int destinationY, int height, int page) {
++    assert(page >= 0 && page < Count);
++    const int start = std::max(destinationY, page * Height);
++    const int end = std::min(destinationY + height, (page + 1) * Height);
++    if (start >= end) return {0, 0, 0};
++    return {sourceY + start - destinationY, start - page * Height, end - start};
++}
++inline int pageFor(float y, float h) {
++    const int page = static_cast<int>(y) / Height;
++    assert(y >= 0 && h >= 0 && page < Count && y+h <= (page+1)*Height + 0.001f);
++    return page;
++}
++}
+diff --git a/src/display/tilemapvx.cpp b/src/display/tilemapvx.cpp
+index b4260a5..1ab674c 100644
+--- a/src/display/tilemapvx.cpp
++++ b/src/display/tilemapvx.cpp
+@@ -24,6 +24,9 @@
+ #include "util/debugwriter.h"
+ 
+ #include "tileatlasvx.h"
++#ifdef __3DS__
++#include "vxatlaspage.h"
++#endif
+ #include "etc-internal.h"
+ #include "bitmap.h"
+ #include "table.h"
+@@ -71,6 +74,10 @@ struct TilemapVXPrivate : public ViewportElement, TileAtlasVX::Reader
+ 	std::vector<SVertex> aboveVert;
+ 
+ 	TEXFBO atlas;
++#ifdef __3DS__
++	TEXFBO atlasPages[VXAtlasPage::Count-1];
++	std::vector<unsigned char> groundPages, abovePages;
++#endif
+ 	VBO::ID vbo;
+ 	GLMeta::VAO vao;
+ 
+@@ -134,6 +141,14 @@ struct TilemapVXPrivate : public ViewportElement, TileAtlasVX::Reader
+ 	{
+ 		memset(bitmaps, 0, sizeof(bitmaps));
+ 
++		#ifdef __3DS__
++		shState->requestAtlasTex(ATLASVX_W, VXAtlasPage::Height, atlas);
++		atlas.selfHires = nullptr;
++		for (auto &page : atlasPages) {
++			shState->requestAtlasTex(ATLASVX_W, VXAtlasPage::Height, page);
++			page.selfHires = nullptr;
++		}
++#else
+ 		shState->requestAtlasTex(ATLASVX_W, ATLASVX_H, atlas);
+ 
+ 		if (shState->config().enableHires) {
+@@ -143,6 +158,7 @@ struct TilemapVXPrivate : public ViewportElement, TileAtlasVX::Reader
+ 			shState->requestAtlasTex(hiresWidth, hiresHeight, atlasHires);
+ 			atlas.selfHires = &atlasHires;
+ 		}
++#endif
+ 
+ 		vbo = VBO::gen();
+ 
+@@ -163,9 +179,13 @@ struct TilemapVXPrivate : public ViewportElement, TileAtlasVX::Reader
+ 		VBO::del(vbo);
+ 
+ 		shState->releaseAtlasTex(atlas);
++#ifdef __3DS__
++		for (auto &page : atlasPages) shState->releaseAtlasTex(page);
++#else
+ 		if (shState->config().enableHires) {
+ 			shState->releaseAtlasTex(atlasHires);
+ 		}
++#endif
+ 
+ 		prepareCon.disconnect();
+ 
+@@ -200,6 +220,10 @@ struct TilemapVXPrivate : public ViewportElement, TileAtlasVX::Reader
+ 	void rebuildAtlas()
+ 	{
+ 		TileAtlasVX::build(atlas, bitmaps);
++#ifdef __3DS__
++		for (int page = 1; page < VXAtlasPage::Count; ++page)
++			TileAtlasVX::build(atlasPages[page-1], bitmaps, page);
++#endif
+ 
+ 		if (shState->config().dumpAtlas)
+ 		{
+@@ -258,6 +282,10 @@ struct TilemapVXPrivate : public ViewportElement, TileAtlasVX::Reader
+ 
+ 		groundVert.clear();
+ 		aboveVert.clear();
++#ifdef __3DS__
++		groundPages.clear();
++		abovePages.clear();
++#endif
+ 
+ 		TileAtlasVX::readTiles(*this, *mapData, flags,
+ 		                       mapViewp.x, mapViewp.y, mapViewp.w, mapViewp.h);
+@@ -323,10 +351,45 @@ struct TilemapVXPrivate : public ViewportElement, TileAtlasVX::Reader
+ 		drawFlashLayer();
+ 	}
+ 
++#ifdef __3DS__
++	// Preserve original quad order: grouping by page globally breaks transparent
++	// layers and table legs. Only contiguous runs with the same page can batch.
++	void drawPageRuns(const std::vector<unsigned char> &pages, size_t offset, bool animated)
++	{
++		for (size_t first = 0; first < pages.size();) {
++			const int page = pages[first];
++			size_t end = first + 1;
++			while (end < pages.size() && pages[end] == page) ++end;
++			ShaderBase *shader;
++			if (animated && page == 0 && !nullOrDisposed(bitmaps[BM_A1])) {
++				TilemapVXShader &tm = shState->shaders().tilemapVX;
++				tm.bind();
++				tm.setAniOffset(aniOffset);
++				shader = &tm;
++			} else {
++				shader = &shState->shaders().simple;
++				shader->bind();
++			}
++			shader->setTexSize(Vec2i(ATLASVX_W, VXAtlasPage::Height));
++			shader->applyViewportProj();
++			shader->setTranslation(dispPos);
++			TEX::bind(page ? atlasPages[page-1].tex : atlas.tex);
++			GLMeta::vaoBind(vao);
++			gl.DrawElements(GL_TRIANGLES, (end-first)*6, _GL_INDEX_TYPE,
++				(GLvoid*)((offset+first)*6*sizeof(index_t)));
++			GLMeta::vaoUnbind(vao);
++			first = end;
++		}
++	}
++#endif
++
+ 	void drawGround()
+ 	{
+ 		if (groundQuads == 0)
+ 			return;
++#ifdef __3DS__
++		drawPageRuns(groundPages, 0, true);
++#else
+ 
+ 		ShaderBase *shader;
+ 
+@@ -361,12 +424,16 @@ struct TilemapVXPrivate : public ViewportElement, TileAtlasVX::Reader
+ 		gl.DrawElements(GL_TRIANGLES, groundQuads*6, _GL_INDEX_TYPE, 0);
+ 
+ 		GLMeta::vaoUnbind(vao);
++#endif
+ 	}
+ 
+ 	void drawAbove()
+ 	{
+ 		if (aboveQuads == 0)
+ 			return;
++#ifdef __3DS__
++		drawPageRuns(abovePages, groundQuads, false);
++#else
+ 
+ 		SimpleShader &shader = shState->shaders().simple;
+ 		shader.bind();
+@@ -386,6 +453,7 @@ struct TilemapVXPrivate : public ViewportElement, TileAtlasVX::Reader
+ 		                (GLvoid*) (groundQuads*6*sizeof(index_t)));
+ 
+ 		GLMeta::vaoUnbind(vao);
++#endif
+ 	}
+ 
+ 	void drawFlashLayer()
+@@ -412,8 +480,17 @@ struct TilemapVXPrivate : public ViewportElement, TileAtlasVX::Reader
+ 	{
+ 		SVertex *vert = allocVert(overPlayer ? aboveVert : groundVert, n*4);
+ 
+-		for (size_t i = 0; i < n; ++i)
++		for (size_t i = 0; i < n; ++i) {
++#ifdef __3DS__
++			FloatRect tex = t[i];
++			const int page = VXAtlasPage::pageFor(tex.y, tex.h);
++			tex.y -= page * VXAtlasPage::Height;
++			(overPlayer ? abovePages : groundPages).push_back(page);
++			Quad::setTexPosRect(&vert[i*4], tex, p[i]);
++#else
+ 			Quad::setTexPosRect(&vert[i*4], t[i], p[i]);
++#endif
++		}
+ 	}
+ };
+ 

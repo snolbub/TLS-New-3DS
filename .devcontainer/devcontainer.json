@@ -1,0 +1,8 @@
+{
+  "name": "TLS New 3DS runtime",
+  "build": {
+    "dockerfile": "../upstream/rmxp3ds/.devcontainer/Dockerfile",
+    "context": "../upstream/rmxp3ds/.devcontainer"
+  },
+  "remoteUser": "dev"
+}

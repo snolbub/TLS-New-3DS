@@ -1,0 +1,24 @@
+{
+  "rgssVersion": 3,
+  "execName": "Game",
+  "fixedAspectRatio": true,
+  "pathCache": false,
+  "preloadScript": [
+    "3ds_win32_extras.rb",
+    "3ds_syntax_preflight.rb",
+    "3ds_exception_report.rb",
+    "3ds_legacy_dl.rb",
+    "3ds_win32_input.rb",
+    "3ds_display_compat.rb",
+    "3ds_asset_compat.rb",
+    "3ds_playability.rb"
+  ],
+  "enableHires": true,
+  "framebufferScalingFactor": 0.577,
+  "textureScalingFactor": 1.0,
+  "smoothScaling": 0,
+  "smoothScalingDown": 1,
+  "frameSkip": true,
+  "fontScale": 1.08,
+  "fontHinting": 0
+}

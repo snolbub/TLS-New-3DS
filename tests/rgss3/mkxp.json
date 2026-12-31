@@ -1,0 +1,9 @@
+{
+  "rgssVersion": 3,
+  "windowTitle": "RGSS3 capability probe",
+  "customScript": "probe.rb",
+  "pathCache": false,
+  "enableHires": true,
+  "framebufferScalingFactor": 0.577,
+  "textureScalingFactor": 1.0
+}

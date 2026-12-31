@@ -1,0 +1,300 @@
+diff --git a/3ds/platform/audio3ds.cpp b/3ds/platform/audio3ds.cpp
+index d60f28c..6f9cc89 100644
+--- a/3ds/platform/audio3ds.cpp
++++ b/3ds/platform/audio3ds.cpp
+@@ -1,30 +1,180 @@
+ // SPDX-License-Identifier: GPL-2.0-or-later
+-// mkxp-z-3ds: Audio for the Nintendo 3DS (replaces src/audio/*.cpp, which need OpenAL).
+-// Silent for now: the calls succeed and do nothing, positions are 0 and volumes are remembered.
+-// ndsp-based audio (BGM streamed from SD, SE cached) follows in a later milestone (PLAN §3.1).
++// Native NDSP streamed PCM WAV stage for mkxp-z-3ds.
++// Compressed formats are deliberately rejected until decoders are integrated.
+ #include "audio.h"
++#include "pcmwave.h"
++#include "sharedstate.h"
++#include "filesystem.h"
++#include <3ds.h>
++#include <SDL_rwops.h>
++#include <algorithm>
++#include <atomic>
++#include <cmath>
++#include <cstdio>
++#include <cstring>
++#include <memory>
+ 
++namespace {
++constexpr int Voices=12, Slots=3, Frames=2048;
++struct RWSource : TLSAudio::Source {
++    SDL_RWops ops{};
++    bool owned=false;
++    ~RWSource() override { if(owned) SDL_RWclose(&ops); }
++    size_t read(void *dst,size_t n) override {return SDL_RWread(&ops,dst,1,n);}
++    bool seek(uint64_t offset) override {return offset<=INT64_MAX && SDL_RWseek(&ops,offset,RW_SEEK_SET)==static_cast<Sint64>(offset);}
++    uint64_t size() const override {auto n=SDL_RWsize(const_cast<SDL_RWops*>(&ops));return n<0?0:static_cast<uint64_t>(n);}
++};
++struct OpenWav : FileSystem::OpenHandler {
++    std::unique_ptr<RWSource> source;
++    TLSAudio::Wave wave;
++    bool tryRead(SDL_RWops &ops,const char *) override {
++        auto candidate=std::unique_ptr<RWSource>(new RWSource);
++        candidate->ops=ops;candidate->owned=true;
++        if(!wave.open(*candidate)) return false;
++        source=std::move(candidate);return true;
++    }
++};
++struct Buffer {
++    ndspWaveBuf buf{};
++    int16_t *data=nullptr;
++    uint64_t first=0;
++};
++struct Voice {
++    std::unique_ptr<RWSource> source;
++    TLSAudio::Wave wave;
++    Buffer slots[Slots];
++    int volume=100,pitch=100;
++    bool active=false,loop=false;
++    u64 fadeStart=0,fadeEnd=0;
++    int fadeFrom=100;
++};
++struct Guard {
++    LightLock &lock;
++    explicit Guard(LightLock &l):lock(l){LightLock_Lock(&lock);}
++    ~Guard(){LightLock_Unlock(&lock);}
++};
++int clampVolume(int v){return std::max(0,std::min(100,v));}
++}
+ struct AudioPrivate {
+-	int bgmVolume = 100;
++    Voice voices[Voices];
++    LightLock lock;
++    Thread thread=nullptr;
++    std::atomic<bool> quitting{false};
++    bool ready=false,initialized=false;
++    int bgmVolume=100;
++    AudioPrivate(){
++        LightLock_Init(&lock);
++        if(R_FAILED(ndspInit())) {std::fprintf(stderr,"TLS audio: NDSP init failed\n");return;}
++        initialized=true;
++        ndspSetOutputMode(NDSP_OUTPUT_STEREO);
++        for(auto &v:voices) for(auto &b:v.slots) {
++            b.data=static_cast<int16_t*>(linearAlloc(Frames*2*sizeof(int16_t)));
++            if(!b.data) {std::fprintf(stderr,"TLS audio: linear allocation failed\n");return;}
++        }
++        thread=threadCreate(&AudioPrivate::run,this,32*1024,0x31,-2,false);
++        ready=thread!=nullptr;
++        if(!ready) std::fprintf(stderr,"TLS audio: worker creation failed\n");
++    }
++    ~AudioPrivate(){
++        quitting.store(true);
++        if(thread){threadJoin(thread,UINT64_MAX);threadFree(thread);}
++        if(initialized){
++            for(int i=0;i<Voices;++i) stop(i);
++            ndspExit();
++        }
++        for(auto &v:voices)for(auto &b:v.slots)if(b.data)linearFree(b.data);
++    }
++    static void run(void *ptr){
++        auto &a=*static_cast<AudioPrivate*>(ptr);
++        while(!a.quitting.load()){
++            {Guard g(a.lock);for(int i=0;i<Voices;++i)a.pump(i);}
++            svcSleepThread(5000000);
++        }
++    }
++    void mix(int i){
++        auto &v=voices[i];float gain=clampVolume(v.volume)/100.f;
++        float m[12]={gain,gain};ndspChnSetMix(i,m);
++    }
++    void stop(int i){
++        if(!initialized)return;
++        auto &v=voices[i];
++        ndspChnWaveBufClear(i);ndspChnReset(i);
++        v.active=false;v.source.reset();v.wave=TLSAudio::Wave();v.fadeEnd=0;
++        for(auto &b:v.slots)b.buf=ndspWaveBuf{};
++    }
++    void pump(int i){
++        auto &v=voices[i];if(!v.active)return;
++        if(v.fadeEnd){
++            const u64 now=osGetTime();
++            if(now>=v.fadeEnd){stop(i);return;}
++            v.volume=int(double(v.fadeFrom)*double(v.fadeEnd-now)/double(v.fadeEnd-v.fadeStart));mix(i);
++        }
++        bool outstanding=false;
++        for(auto &b:v.slots){
++            auto status=b.buf.status;
++            if(status==NDSP_WBUF_QUEUED || status==NDSP_WBUF_PLAYING){outstanding=true;continue;}
++            b.first=v.wave.position();
++            if(b.first==v.wave.totalFrames() && v.loop)b.first=0;
++            const size_t n=v.wave.read(b.data,Frames,v.loop);
++            if(!n)continue;
++            b.buf=ndspWaveBuf{};
++            b.buf.data_vaddr=b.data;b.buf.nsamples=n;b.buf.looping=false;
++            DSP_FlushDataCache(b.data,n*v.wave.channels()*sizeof(int16_t));
++            ndspChnWaveBufAdd(i,&b.buf);outstanding=true;
++        }
++        if(!outstanding)stop(i);
++    }
++    void play(int i,const char* name,int volume,int pitch,double pos,bool loop){
++        if(!ready || !name || !*name)return;
++        OpenWav opener;
++        try{shState->fileSystem().openRead(opener,name);}
++        catch(...){std::fprintf(stderr,"TLS audio: cannot open PCM WAV source\n");return;}
++        if(!opener.source){std::fprintf(stderr,"TLS audio: unsupported source (PCM8/PCM16 WAV required)\n");return;}
++        auto &v=voices[i];
++        if(!std::isfinite(pos)||pos<0)pos=0;
++        const double frame=pos*opener.wave.rate();
++        const uint64_t first=frame>=opener.wave.totalFrames()?0:static_cast<uint64_t>(frame);
++        if(!opener.wave.seek(first))return;
++        stop(i);v.source=std::move(opener.source);v.wave=opener.wave;
++        v.volume=clampVolume(volume);v.pitch=std::max(50,std::min(150,pitch));
++        v.active=true;v.loop=loop;
++        ndspChnSetFormat(i,v.wave.channels()==1?NDSP_FORMAT_MONO_PCM16:NDSP_FORMAT_STEREO_PCM16);
++        ndspChnSetInterp(i,NDSP_INTERP_LINEAR);
++        ndspChnSetRate(i,v.wave.rate()*v.pitch/100.f);mix(i);
++        pump(i);
++    }
++    double pos(int i){
++        auto &v=voices[i];if(!v.active||!v.wave.rate())return 0;
++        const u16 seq=ndspChnGetWaveBufSeq(i);
++        for(auto &b:v.slots)if(b.buf.status==NDSP_WBUF_PLAYING && b.buf.sequence_id==seq) {
++            const auto frame=b.first+std::min<uint64_t>(ndspChnGetSamplePos(i),b.buf.nsamples);
++            const auto total=v.wave.totalFrames();
++            return double(v.loop?frame%total:std::min(frame,total))/v.wave.rate();
++        }
++        // No fabricated advancement while waiting for DSP to start.
++        return 0;
++    }
++    void fade(int i,int ms){
++        auto &v=voices[i];if(!v.active)return;if(ms<=0){stop(i);return;}
++        v.fadeStart=osGetTime();v.fadeEnd=v.fadeStart+static_cast<u64>(ms);v.fadeFrom=v.volume;
++    }
+ };
+-
+-Audio::Audio(RGSSThreadData &) : p(new AudioPrivate) {}
+-Audio::~Audio() { delete p; }
+-
+-void Audio::bgmPlay(const char *, int volume, int, double, int) { p->bgmVolume = volume; }
+-void Audio::bgmStop(int) {}
+-void Audio::bgmFade(int, int) {}
+-int Audio::bgmGetVolume(int) { return p->bgmVolume; }
+-void Audio::bgmSetVolume(int volume, int) { p->bgmVolume = volume; }
+-void Audio::bgsPlay(const char *, int, int, double) {}
+-void Audio::bgsStop() {}
+-void Audio::bgsFade(int) {}
+-void Audio::mePlay(const char *, int, int) {}
+-void Audio::meStop() {}
+-void Audio::meFade(int) {}
+-void Audio::sePlay(const char *, int, int) {}
+-void Audio::seStop() {}
+-void Audio::setupMidi() {}
+-double Audio::bgmPos(int) { return 0; }
+-double Audio::bgsPos() { return 0; }
+-void Audio::reset() {}
++Audio::Audio(RGSSThreadData &):p(new AudioPrivate){}
++Audio::~Audio(){delete p;}
++void Audio::bgmPlay(const char *f,int volume,int pitch,double pos,int){Guard g(p->lock);p->bgmVolume=clampVolume(volume);p->play(0,f,volume,pitch,pos,true);}
++void Audio::bgmStop(int){Guard g(p->lock);p->stop(0);}
++void Audio::bgmFade(int ms,int){Guard g(p->lock);p->fade(0,ms);}
++int Audio::bgmGetVolume(int){Guard g(p->lock);return p->bgmVolume;}
++void Audio::bgmSetVolume(int volume,int){Guard g(p->lock);p->bgmVolume=clampVolume(volume);p->voices[0].volume=p->bgmVolume;if(p->ready)p->mix(0);}
++void Audio::bgsPlay(const char*f,int volume,int pitch,double pos){Guard g(p->lock);p->play(1,f,volume,pitch,pos,true);}
++void Audio::bgsStop(){Guard g(p->lock);p->stop(1);}
++void Audio::bgsFade(int ms){Guard g(p->lock);p->fade(1,ms);}
++void Audio::mePlay(const char*f,int volume,int pitch){Guard g(p->lock);p->play(2,f,volume,pitch,0,false);}
++void Audio::meStop(){Guard g(p->lock);p->stop(2);}
++void Audio::meFade(int ms){Guard g(p->lock);p->fade(2,ms);}
++void Audio::sePlay(const char*f,int volume,int pitch){Guard g(p->lock);for(int i=3;i<Voices;++i)if(!p->voices[i].active){p->play(i,f,volume,pitch,0,false);return;}}
++void Audio::seStop(){Guard g(p->lock);for(int i=3;i<Voices;++i)p->stop(i);}
++void Audio::setupMidi(){}
++double Audio::bgmPos(int){Guard g(p->lock);return p->pos(0);}
++double Audio::bgsPos(){Guard g(p->lock);return p->pos(1);}
++void Audio::reset(){Guard g(p->lock);for(int i=0;i<Voices;++i)p->stop(i);}
+diff --git a/3ds/platform/pcmwave.h b/3ds/platform/pcmwave.h
+new file mode 100644
+index 0000000..f0928ac
+--- /dev/null
++++ b/3ds/platform/pcmwave.h
+@@ -0,0 +1,84 @@
++// SPDX-License-Identifier: GPL-2.0-or-later
++// Portable streaming PCM8/PCM16 WAV parser. No allocation proportional to file size.
++#pragma once
++#include <cstdint>
++#include <cstddef>
++#include <cstring>
++#include <algorithm>
++#include <limits>
++namespace TLSAudio {
++class Source {
++public:
++    virtual ~Source() = default;
++    virtual size_t read(void *dst, size_t bytes) = 0;
++    virtual bool seek(uint64_t offset) = 0;
++    virtual uint64_t size() const = 0;
++};
++class Wave {
++    Source *src=nullptr;
++    uint64_t start=0, frames=0, cursor=0;
++    unsigned hz=0, chans=0, sampleBytes=0;
++    static uint16_t u16(const unsigned char *p) { return uint16_t(p[0]) | uint16_t(p[1])<<8; }
++    static uint32_t u32(const unsigned char *p) { return uint32_t(u16(p)) | uint32_t(u16(p+2))<<16; }
++public:
++    bool open(Source &s) {
++        *this=Wave();
++        unsigned char h[16];
++        if (s.size()<12 || !s.seek(0) || s.read(h,12)!=12 ||
++            std::memcmp(h,"RIFF",4) || std::memcmp(h+8,"WAVE",4)) return false;
++        const uint64_t limit=uint64_t(u32(h+4))+8;
++        if(limit<12 || limit>s.size()) return false;
++        bool fmt=false, data=false;
++        uint64_t length=0;
++        for(uint64_t off=12;off+8<=limit;) {
++            if(!s.seek(off) || s.read(h,8)!=8) return false;
++            const uint64_t len=u32(h+4), body=off+8;
++            if(len>limit-body) return false;
++            if(!std::memcmp(h,"fmt ",4) && !fmt) {
++                if(len<16 || s.read(h,16)!=16 || u16(h)!=1 || (u16(h+14)!=8 && u16(h+14)!=16)) return false;
++                chans=u16(h+2);hz=u32(h+4);sampleBytes=u16(h+14)/8;
++                if((chans!=1 && chans!=2) || hz<4000 || hz>96000 || u16(h+12)!=chans*sampleBytes || u32(h+8)!=hz*chans*sampleBytes) return false;
++                fmt=true;
++            } else if(!std::memcmp(h,"data",4) && !data) {
++                start=body;length=len;data=true;
++            }
++            if(fmt && data) break;
++            off=body+len+(len&1u);
++        }
++        if(!fmt || !data || !length || length%(chans*sampleBytes)) return false;
++        frames=length/(chans*sampleBytes);
++        if(!s.seek(start)) return false;
++        src=&s;return true;
++    }
++    unsigned channels() const {return chans;}
++    unsigned rate() const {return hz;}
++    uint64_t totalFrames() const {return frames;}
++    uint64_t position() const {return cursor;}
++    bool seek(uint64_t frame) {
++        if(!src || frame>frames || !src->seek(start+frame*chans*sampleBytes)) return false;
++        cursor=frame;return true;
++    }
++    // Output is always little-endian PCM16 (native on 3DS and x86 hosts).
++    size_t read(int16_t *out,size_t wanted,bool loop) {
++        if(!src || !out || wanted>std::numeric_limits<size_t>::max()/(chans*2)) return 0;
++        size_t done=0;
++        while(done<wanted) {
++            if(cursor==frames && (!loop || !seek(0))) break;
++            size_t n=static_cast<size_t>(std::min<uint64_t>(wanted-done,frames-cursor));
++            if(!n) break;
++            int16_t *target=out+done*chans;
++            size_t bytes=src->read(target,n*chans*sampleBytes);
++            size_t got=bytes/(chans*sampleBytes);
++            if(sampleBytes==1) {
++                // Expand unsigned PCM8 in place, back to front to avoid overwrite.
++                auto *raw=reinterpret_cast<unsigned char*>(target);
++                for(size_t j=got*chans;j>0;--j)
++                    target[j-1]=static_cast<int16_t>((int(raw[j-1])-128)*256);
++            }
++            cursor+=got;done+=got;
++            if(got!=n) { cursor=frames;break; }
++        }
++        return done;
++    }
++};
++}

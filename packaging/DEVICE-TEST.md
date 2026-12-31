@@ -10,7 +10,10 @@ source repository includes license notices and reproducible build scripts.
 This candidate is uploaded only if its exact CIA passes structural and
 content-hash checks, fresh-profile installation, mixed tile, audio API,
 save restart and navigation tests in Azahar. The original game is not tested
-by those synthetic checks. Hardware installation, HOME Menu launch, DSP
+by those synthetic checks. This revision contains the larger NDSP streaming
+queue; the source build passed rendering, input, save, and audio API tests.
+The separate PCM capture step timed out on the CI host, so smooth output
+is not yet established. Hardware installation, HOME Menu launch, DSP
 playback fidelity, suspend/resume, and actual New 3DS performance remain
 unverified. Local PCM captures have shown intermittent distortion.
 Do not treat this as a polished game or a stable release.

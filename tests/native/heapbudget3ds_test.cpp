@@ -2,8 +2,10 @@
 #include <cassert>
 int main() {
     using namespace HeapBudget3DS;
-    assert(chooseLinear(124*MiB,12*MiB,0,0)==48*MiB);
-    assert(chooseLinear(124*MiB,20*MiB,0,0)==48*MiB);
+    assert(chooseLinear(124*MiB,12*MiB,0,0)==40*MiB);
+    assert(chooseLinear(124*MiB,12*MiB,0,0,48)==48*MiB);
+    assert(chooseLinear(124*MiB,20*MiB,0,0)==40*MiB);
+    assert(chooseLinear(124*MiB,20*MiB,0,0,48)==48*MiB);
     assert(chooseLinear(124*MiB,20*MiB+1,0,0)==0);
     assert(chooseLinear(64*MiB,12*MiB,0,0)==0);
     assert(chooseLinear(96*MiB,0,0,0)==0);

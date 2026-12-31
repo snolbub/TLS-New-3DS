@@ -9,10 +9,22 @@ pulse="$(mktemp -d "$ROOT/build/pulse-XXXXXX")"
 mkdir "$pulse/home" "$pulse/run"
 export PULSE_RUNTIME_PATH="$pulse/run"
 export PULSE_SERVER="unix:$pulse/native"
-pa= capture=
+pa= capture= container=
+stop_process() {
+    local pid="$1"
+    [[ -n "$pid" ]] || return 0
+    kill "$pid" 2>/dev/null || true
+    for _ in {1..20}; do
+        kill -0 "$pid" 2>/dev/null || break
+        sleep .1
+    done
+    kill -KILL "$pid" 2>/dev/null || true
+    wait "$pid" 2>/dev/null || true
+}
 cleanup() {
-    if [[ -n "$capture" ]]; then kill "$capture" 2>/dev/null || true; wait "$capture" 2>/dev/null || true; fi
-    if [[ -n "$pa" ]]; then kill "$pa" 2>/dev/null || true; wait "$pa" 2>/dev/null || true; fi
+    stop_process "$capture"
+    stop_process "$pa"
+    if [[ -n "$container" ]]; then timeout -k 3s 10s docker rm -f "$container" >/dev/null 2>&1 || true; fi
     rm -rf -- "$pulse"
 }
 trap cleanup EXIT
@@ -22,16 +34,18 @@ HOME="$pulse/home" pulseaudio -n --daemonize=no --exit-idle-time=-1 --disable-sh
     > "$out/pulse.log" 2>&1 &
 pa=$!
 for _ in {1..40}; do
-    if pactl info > "$out/pactl.txt" 2>&1; then break; fi
+    if timeout -k 1s 3s pactl info > "$out/pactl.txt" 2>&1; then break; fi
     sleep .25
 done
-pactl info > "$out/pactl.txt" 2>&1
+timeout -k 1s 3s pactl info > "$out/pactl.txt" 2>&1
 parec --device=tls_test.monitor --raw --format=s16le --rate=44100 --channels=2 \
     > "$out/synthetic-output.pcm" 2> "$out/parec.log" &
 capture=$!
 # Same UID and a 0700 temporary directory; no TCP listener or existing
 # desktop audio profile. Docker mounts the private socket by its parent.
-docker run --rm --user "$(id -u):$(id -g)" -e HOME=/tmp \
+container="tls-audio-$(basename "$pulse")"
+echo "Starting bounded emulator PCM capture"
+timeout --kill-after=15s 240s docker run --rm --name "$container" --user "$(id -u):$(id -g)" -e HOME=/tmp \
     -e PULSE_SERVER="unix:/workspaces/tls/build/$(basename "$pulse")/native" \
     -v "$ROOT/upstream/rmxp3ds:/workspaces/rmxp3ds" -v "$ROOT:/workspaces/tls" \
     -w /workspaces/rmxp3ds tls-rmxp3ds:baseline \
@@ -40,8 +54,7 @@ docker run --rm --user "$(id -u):$(id -g)" -e HOME=/tmp \
     --out /workspaces/tls/build/continuity --only audio_continuity.rb \
     --hle-dsp-fixture --require-native --timeout 120
 sleep 1
-kill "$capture" 2>/dev/null || true
-wait "$capture" 2>/dev/null || true
+stop_process "$capture"
 capture=
 # Known host/emulator-timing sensitivity: diagnostic, not release certification.
 # Keep guest position failures gating (above); report actual PCM failures

@@ -35,6 +35,9 @@ case "${2:-both}" in
     me="$ROOT/patches/0006-ndsp-me-interruption.patch"
     git -C "$runtime" apply --check "$me"
     git -C "$runtime" apply "$me"
+    queue="$ROOT/patches/0007-ndsp-queue-headroom.patch"
+    git -C "$runtime" apply --check "$queue"
+    git -C "$runtime" apply "$queue"
     ;;
 esac
 echo "Experimental source applied; build and test before distributing."

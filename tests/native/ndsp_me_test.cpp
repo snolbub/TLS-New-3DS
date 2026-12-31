@@ -18,7 +18,7 @@ static void tick(AudioPrivate &a,int i,unsigned samples){
 }
 static bool near(double a,double b){return std::abs(a-b)<0.0001;}
 int main(int argc,char **argv){
-    assert(argc==4);
+    assert(argc==5);
     AudioPrivate a;
     assert(a.ready);
     a.play(0,argv[1],80,100,0.4,true);
@@ -59,5 +59,31 @@ int main(int argc,char **argv){
     a.play(2,"nonexistent.wav",70,100,0,false);
     a.play(2,argv[3],70,100,0,false);
     assert(!mock_channels[0].paused);
-    std::puts("NDSP mock ME state transitions PASS");
+    // 48kHz stereo, 150% pitch: three queued buffers must cover a
+    // 100ms worker delay (7200 source frames). Test actual queue contents.
+    a.play(0,argv[4],80,150,0.4,true);
+    auto &bgm=a.voices[0];
+    assert(bgm.stream->rate()==48000 && bgm.stream->channels()==2);
+    assert(mock_channels[0].queue.size()==3);
+    unsigned queued=0;
+    for(auto *b:mock_channels[0].queue)queued+=b->nsamples;
+    assert(queued>7200);
+    mock_advance(0,7200);
+    assert(!mock_channels[0].queue.empty());
+    a.pump(0);
+    assert(mock_channels[0].queue.size()==3);
+    assert(a.pos(0)>0.4);
+    // Force a full drain to simulate exceptional scheduling latency.
+    // An active but temporarily empty queue must not reset the last
+    // confirmed position, and a refill must resume the source stream.
+    auto confirmed=a.pos(0);
+    mock_advance(0,100000);
+    assert(mock_channels[0].queue.empty());
+    assert(near(a.pos(0),confirmed));
+    a.pump(0);
+    assert(mock_channels[0].queue.size()==3);
+    assert(bgm.queueEmptyEvents==1);
+    a.stop(0);
+    assert(a.pos(0)==0 && bgm.queueEmptyEvents==0);
+    std::puts("NDSP mock ME and queue headroom/position transitions PASS");
 }

@@ -738,3 +738,40 @@ compilation passed. This changes compatibility scripts, not the CIA
 binary; no new native build or physical installation claimed. Next run
 the targeted workflow, re-test a complete private installation and
 resume audio continuity investigation.
+
+## NDSP queue headroom iteration
+
+The follow-up asset and text workflow 53044570838 succeeded: exact
+installed NCCH verified for all three launches, 3/3 synthetic resolver
+gates and both 5/5 text profiles passed. No original art was used in CI.
+
+Rechecked earlier private SD package: no additional original game archive
+or missing title image. No asset bytes were fetched from the web. Local
+ffprobe inspected all 701 supplied audio files successfully: 491 Vorbis
+OGG, 1 Vorbis OGA, 53 MP3 and 156 PCM WAV, sample rates 6–48kHz, mono and
+stereo. This is format identification, not proof of native playback.
+The private file names, content and decoded audio are not published.
+
+The current queue has three 2048-frame buffers. At the actual inventory's
+maximum rate, 48kHz, and supported 150% speed, that covers 85.3ms. A
+controlled host mock using a generated 48kHz stereo WAV failed the
+new >7200 source-frame (100ms interruption) headroom assertion before
+patch 0007. With 4096-frame buffers the queue covers 170.7ms, costing
+288KiB additional linear RAM (total PCM buffers 576KiB). Preserves
+last confirmed/requested source position when an active queue is
+temporarily empty, never fabricates advancement, and still returns zero
+after explicit stop. Logs rare empty loop queue observations (not proof
+of audible underruns), avoiding log flooding. Host C++14 UBSan mock
+passed existing ME behavior, 100ms simulated worker delay, forced
+queue drain/refill, position retention, and reset. Patch dry-run and
+static checks passed. No new native binary or PCM signal yet verified.
+
+Previous full run 53018399447 logs showed the PCM step hung until job
+timeout (about 107 minutes) with no emulator output. Bound the Docker
+PCM capture to 240 seconds, PulseAudio connection checks and cleanup
+to finite waits, and print the start marker. A timeout remains a failed
+diagnostic; it must not take the entire job's remaining time. Local
+shell syntax passed; Docker unavailable in this executor, so CI will
+exercise actual capture. Next compare PCM continuity and empty-queue
+counts on new binary against exact older CIA. Hardware needed to
+distinguish actual native timing from emulator HLE scheduling.

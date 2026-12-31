@@ -32,10 +32,11 @@ if [[ "$variant" == atlas || "$variant" == both || "$variant" == 1 || "$variant"
 fi
 if [[ "$variant" == both-mp3 ]]; then
   ffmpeg -hide_banner -loglevel error -y -i "$ROOT/build/probe/tone.wav" -c:a libmp3lame "$ROOT/build/probe/tone.mp3"
+  ffmpeg -hide_banner -loglevel error -y -i "$ROOT/build/probe/tone.wav" -ar 48000 -ac 2 "$ROOT/build/probe/high-rate.wav"
   c++ -std=c++14 -Wall -Wextra -Werror -fsanitize=undefined -fno-sanitize-recover=all \
     -I"$ROOT/tests/native/ndsp_mock" -I"$UP/runtime/3ds/platform" \
     "$ROOT/tests/native/ndsp_me_test.cpp" -o "$ROOT/build/ndsp_me_test"
-  "$ROOT/build/ndsp_me_test" "$ROOT/build/probe/tone.wav" "$ROOT/build/probe/me.wav" "$ROOT/build/probe/invalid.wav"
+  "$ROOT/build/ndsp_me_test" "$ROOT/build/probe/tone.wav" "$ROOT/build/probe/me.wav" "$ROOT/build/probe/invalid.wav" "$ROOT/build/probe/high-rate.wav"
 fi
 docker build --tag tls-rmxp3ds:baseline "$UP/.devcontainer"
 run() {

@@ -1,0 +1,69 @@
+--- a/3ds/platform/audio3ds.cpp
++++ b/3ds/platform/audio3ds.cpp
+@@ -15,7 +15,9 @@
+ #include <memory>
+ 
+ namespace {
+-constexpr int Voices=12, Slots=3, Frames=2048;
++// With 48kHz at 150% pitch, 3*2048 covers only 85ms. 4096
++// doubles queue headroom at a fixed cost of another 288KiB linear RAM.
++constexpr int Voices=12, Slots=3, Frames=4096;
+ struct RWSource : TLSAudio::Source {
+     SDL_RWops ops{};
+     bool owned=false;
+@@ -48,6 +50,8 @@
+     int volume=100,pitch=100;
+     bool active=false,loop=false,pausedByMe=false;
+     double lastPos=0;
++    bool queuedOnce=false;
++    unsigned queueEmptyEvents=0;
+     u64 fadeStart=0,fadeEnd=0;
+     int fadeFrom=100;
+ };
+@@ -118,6 +122,7 @@
+         auto &v=voices[i];
+         ndspChnWaveBufClear(i);ndspChnReset(i);
+         v.active=false;v.pausedByMe=false;v.lastPos=0;
++        v.queuedOnce=false;v.queueEmptyEvents=0;
+         v.stream.reset();v.source.reset();v.fadeEnd=0;
+         for(auto &b:v.slots)b.buf=ndspWaveBuf{};
+         if(i==2 && resume)resumeBgm();
+@@ -129,6 +134,16 @@
+             if(now>=v.fadeEnd){stop(i);return;}
+             v.volume=int(double(v.fadeFrom)*double(v.fadeEnd-now)/double(v.fadeEnd-v.fadeStart));mix(i);
+         }
++        // Empty queue observations are diagnostic, not proof of audible
++        // underruns. Exclude the initial prefill, ME pause, and one-shots.
++        if(v.loop && v.queuedOnce && !v.pausedByMe &&
++           std::none_of(v.slots,v.slots+Slots,[](const Buffer &b){
++               return b.buf.status==NDSP_WBUF_QUEUED || b.buf.status==NDSP_WBUF_PLAYING;
++           })){
++            const auto count=++v.queueEmptyEvents;
++            if(count && (count&(count-1))==0)
++                std::fprintf(stderr,"TLS audio: empty loop queue channel=%d count=%u\n",i,count);
++        }
+         bool outstanding=false;
+         for(auto &b:v.slots){
+             auto status=b.buf.status;
+@@ -140,7 +155,7 @@
+             b.buf=ndspWaveBuf{};
+             b.buf.data_vaddr=b.data;b.buf.nsamples=n;b.buf.looping=false;
+             DSP_FlushDataCache(b.data,n*v.stream->channels()*sizeof(int16_t));
+-            ndspChnWaveBufAdd(i,&b.buf);outstanding=true;
++            ndspChnWaveBufAdd(i,&b.buf);outstanding=true;v.queuedOnce=true;
+         }
+         if(!outstanding)stop(i);
+     }
+@@ -177,8 +192,10 @@
+             v.lastPos=double(v.loop?frame%total:std::min(frame,total))/v.stream->rate();
+             return v.lastPos;
+         }
+-        // No fabricated advancement while waiting for DSP to start.
+-        return 0;
++        // A transiently empty or not-yet-playing queue is still active.
++        // Preserve the requested/last confirmed position, without inventing
++        // advancement. Stopping the voice still returns zero.
++        return v.lastPos;
+     }
+     void fade(int i,int ms){
+         auto &v=voices[i];if(!v.active)return;if(ms<=0){stop(i);return;}

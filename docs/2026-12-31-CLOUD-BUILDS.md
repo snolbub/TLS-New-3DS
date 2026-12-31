@@ -968,3 +968,53 @@ headroom and falls back on lower-memory launches. Original PC
 comparison cannot run here because Wine/native Windows RGSS runtime
 execution is unavailable; source grid audit is direct evidence of
 intentional blank areas.
+
+
+## Linear heap isolation experiment (not release artifacts)
+
+The existing verified ELF's weak __system_allocateHeaps implementation
+has ARM immediate compare/move instructions for 32 MiB and corresponding
+normal-heap subtraction. This confirms the cap in the actual linked
+binary, not just upstream documentation. The original verified 3DSX
+reproduced the same 2/9 graphics-pressure result as its installed CIA.
+
+Diagnostic only: made disposable local copies of the open-source
+runtime 3DSX, changing the linked allocator cap and corresponding
+normal-heap calculation. First incomplete 48 MiB trial entered startup
+panic (2 changed constants, no matching adjustment to normal-heap split);
+discarded and not delivered. Corrected 48 MiB cap-only diagnostic
+SHA256 3a4a3cff91060708d31f0ae74da71e303290150b2ecc3509192a71bfe2c1fc51:
+8/9 pressure checks pass, all six formerly black target samples correct,
+dialogue remains black. Out-of-VRAM and linear allocation warnings
+still present. Corrected 64 MiB cap-only diagnostic SHA256
+c23578138bf788d3104cecb28c1c716c6b04847a2473d11c3e5c4b4d7754d13d:
+9/9 pressure checks pass, no VRAM/linear allocation warnings in runtime log.
+Both ran in New 3DS mode. No audio test was attempted in these graphics
+fixtures. Private actual-game 64 MiB diagnostic failed during title
+startup while loading an image (SDL out-of-memory); ordinary heap
+headroom is insufficient, so this is NOT a viable release setting.
+Private 48 MiB title/game run started next. No binary modifications
+are release candidates; original verified artifacts unchanged.
+
+Prepared source patch 0009 (local 4475c99, 4e161c3; staged remote
+a7ca8b9b130f408fd189679f010ff7e328e59388, host test
+4878cc4e6776324282ae3c387ded3622ca009fb3). Wraps libctru's existing
+allocator, uses queried commit limits before allocation, preserves
+explicit heap configurations and lower-memory defaults, logs actual
+heap sizes and free GPU memory after startup. Default candidate 48 MiB
+requires at least 104 MiB of uncommitted process memory (56 MiB normal
+heap headroom); 64 MiB only explicit build setting and requires at least
+112 MiB (48 MiB normal heap headroom), otherwise falls back to 48 or
+default. Pure host UBSan policy checks and host linker-wrapper mocks
+passed for both settings. No native compile of 0009; patch deliberately
+not wired into active branch until cache-only candidate can be tested.
+Build 53054888215 now reports native build-and-test and disposable CIA
+installed-title probe passed; audio PCM step still running, artifact not
+yet published. Do not cancel or duplicate. Download exact produced
+runtime when available and compare pressure test before combining fixes.
+
+Correction to earlier profile terminology: upstream main3ds.cpp forces
+enableHires=true and replaces a 1.0 framebuffer factor with 0.5. Thus
+the private "safe" JSON requested no hires but did not necessarily run
+without scaled framebuffers; screenshots and scene/color measurements
+remain valid, but config intention is not proof of effective mode.

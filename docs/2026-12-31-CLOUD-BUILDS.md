@@ -315,3 +315,70 @@ cursor duplicate failures, no update-check error. Cloud version retest
 pending. Next targeted combined run includes the new lifecycle, transition
 and restart gates above. This is a test infrastructure fix, not a new
 native binary.
+
+## Musical-effect interruption repro and candidate
+
+The verified combined artifact 18345652980 (.3dsx SHA256
+912e49b9a412d675d96d3918b9706e1caf335ad465eb828e3d475ecf2d58d078)
+was tested with new synthetic BGM 440 Hz, ambient 330 Hz and short ME 880 Hz.
+The old implementation failed four of six new gates: BGM advanced
+1.0648 -> 1.4804 during ME instead of holding, natural resume gate
+(required prior pause) failed, explicit stop/resume failed, replacement
+BGM drifted from 1.2195 to 1.3955 during ME. Ambient advancement and
+no-resurrection-after-stop passed. Signal capture: 890339 stereo frames;
+86 active 100ms windows, 14 windows with ME over 10% band energy,
+12 of those also contained BGM over 10%, 12 ambient over 5%.
+This demonstrates real overlapping output on the old build; not a claim
+about game audio or hardware. No raw capture is committed.
+
+Reviewed upstream pinned src/audio/audio.cpp (ME watcher pauses BGM and
+resumes after ME) and libctru ndspChnSetPaused interface. New patch 0006
+adds immediate channel pause/resume with a last measured position cache;
+successful replacements pause, failed opens leave old state alone, ME
+natural end/stop/fade resumes, explicit BGM stop/fade cannot resurrect
+it. Immediate pause rather than desktop fade is a deliberate first step.
+C++14/UBSan deterministic mock-NDSP test compiles actual candidate using
+PCM fixtures and verifies pause/resume, queue position, ambient progress,
+replacement/failed ME, replacement BGM, fade, natural end and stop.
+Passed; mock does not execute DSP or demonstrate audible output.
+Patch applies cleanly to reconstructed exact 0005 combined source.
+Python compilation, shell syntax and v10/waveform static checks passed.
+Added the new six-gate actual Azahar probe to the targeted combined
+variant. No native compiler available in this local environment, so
+real cross-compile, HLE and device validation are pending the new run.
+Additional host checks: ASan/UBSan mock passed with leak detection disabled
+because LeakSanitizer cannot run under the executor's tracing restriction.
+Malformed tiny RIFF rejection also passed without disturbing active or paused
+BGM. The final ME probe checks that resumption advances within 0.25 s of
+the held source position, with no rewind (apart from non-playing zero
+position), not merely eventual progress.
+
+### Expanded cloud gates: green
+
+Run https://github.com/snolbub/TLS-New-3DS/actions/runs/53005771064
+commit bb2df1b5f87214fa21757f2adc49b70b300645a8: static and complete
+both-mp3 jobs succeeded (gates_exit=0). Cloud Azahar 2126.2 passed
+12/12 input triggers, six DOWN repeat events, no duplicate cursor events;
+the disposable profile fix resolved the earlier "Update Available" blocker.
+All prior graphics/audio gates plus every lifecycle test, 24/24 map
+cycles, 1200 frames, 24/24 active MP3 positions, save restart and unchanged
+222-byte SHA256 passed. Cloud guest clock 24.597 s, 48.79 guest FPS;
+hardware FPS unverified. Artifact 18347616796 ZIP 24,876,719 bytes,
+CRC valid, ZIP SHA256 02d77ecbaabd1baaa8e98a9d0e0961d89b9dd8abbde865bd8dee59cfb1fb42a3,
+same verified 10,987,028-byte .3dsx SHA256
+912e49b9a412d675d96d3918b9706e1caf335ad465eb828e3d475ecf2d58d078.
+This is the known-green runtime to preserve before attempting patch 0006.
+
+Reviewed stress screenshot: the upstream smoke runner still showed its
+update modal, despite accurate in-game pixel comparisons and successful
+direct input/save runners. Added create-only temporary seed for the
+upstream smoke harness's documented config path, removed on exit and
+never overwrites existing local configuration. This protects screenshot
+visibility; direct runner profiles were already fixed. Stress probe retains
+the actual last framebuffer for the screenshot after map disposal.
+Local replay with the screenshot-retention change passed all 24 maps and
+24 audio positions again (1200 frames, 24.654 guest seconds, 48.67
+guest FPS). Standalone screenshot grab could not access the local virtual
+display; actual new cloud screenshot quality remains pending. Static
+config positive and overwrite-rejection checks passed. No real console
+or CIA installation claimed.

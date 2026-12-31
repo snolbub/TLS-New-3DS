@@ -52,4 +52,10 @@ with tempfile.TemporaryDirectory() as td:
     cfg=seed_test_config(Path(td))
     assert cfg.read_text().count("check_for_update_on_start=false")==1
     assert "check_for_update_on_start\\default=false" in cfg.read_text()
+    try:
+        seed_test_config(Path(td))
+    except FileExistsError:
+        pass
+    else:
+        raise AssertionError("test profile overwrite unexpectedly permitted")
 print("PASS: isolated Azahar update check disabled")

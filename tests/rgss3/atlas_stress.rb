@@ -1,6 +1,7 @@
 # Repeated synthetic VX Ace map loads, scrolling and disposal while music runs.
 # Guest clock/object counts are diagnostics, not physical console benchmarks.
 results=[]
+preview=preview_sprite=nil
 maps=24
 frames_per_map=50
 clock=lambda { Process.clock_gettime(Process::CLOCK_MONOTONIC) rescue Time.now.to_f }
@@ -48,6 +49,11 @@ begin
       failures+=1 unless ok
       results << "TLS_MAP_CYCLE #{i} #{ok ? 'PASS' : 'FAIL'} #{p0.inspect} #{p1.inspect} #{p2.inspect}"
       audio_samples << Audio.bgm_pos
+      # Keep the actual final framebuffer for the cloud screenshot after
+      # disposing the map. The earlier pixel checks remain unchanged.
+      if i==maps-1
+        preview=snap; snap=nil
+      end
     ensure
       [snap,tilemap,ground,b,e,view].compact.each {|obj| obj.dispose unless obj.disposed?}
     end
@@ -66,5 +72,11 @@ rescue Exception=>e
 ensure
   Audio.bgm_stop
 end
+if preview
+  preview_sprite=Sprite.new; preview_sprite.bitmap=preview
+  4.times { Graphics.update }
+end
 File.write("sdmc:/rmxp3ds/test/atlas-stress.txt",(results+["TLS_STRESS COMPLETE"]).join("\n")+"\n")
 120.times { Graphics.update }
+preview_sprite.dispose if preview_sprite
+preview.dispose if preview

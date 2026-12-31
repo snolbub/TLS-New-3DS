@@ -1,0 +1,75 @@
+--- a/3ds/platform/audio3ds.cpp
++++ b/3ds/platform/audio3ds.cpp
+@@ -46,7 +46,8 @@
+     std::unique_ptr<TLSAudio::StreamDecoder> stream;
+     Buffer slots[Slots];
+     int volume=100,pitch=100;
+-    bool active=false,loop=false;
++    bool active=false,loop=false,pausedByMe=false;
++    double lastPos=0;
+     u64 fadeStart=0,fadeEnd=0;
+     int fadeFrom=100;
+ };
+@@ -97,12 +98,29 @@
+         auto &v=voices[i];float gain=clampVolume(v.volume)/100.f;
+         float m[12]={gain,gain};ndspChnSetMix(i,m);
+     }
+-    void stop(int i){
++    void resumeBgm(){
++        auto &bgm=voices[0];
++        if(!bgm.pausedByMe)return;
++        bgm.pausedByMe=false;
++        if(bgm.active)ndspChnSetPaused(0,false);
++    }
++    void pauseBgm(){
++        auto &bgm=voices[0];
++        if(!bgm.active || bgm.pausedByMe)return;
++        // Capture actual DSP progress before pausing. If the initial queue
++        // has not started yet, retain the requested source position.
++        pos(0);
++        bgm.pausedByMe=true;
++        ndspChnSetPaused(0,true);
++    }
++    void stop(int i,bool resume=true){
+         if(!initialized)return;
+         auto &v=voices[i];
+         ndspChnWaveBufClear(i);ndspChnReset(i);
+-        v.active=false;v.stream.reset();v.source.reset();v.fadeEnd=0;
++        v.active=false;v.pausedByMe=false;v.lastPos=0;
++        v.stream.reset();v.source.reset();v.fadeEnd=0;
+         for(auto &b:v.slots)b.buf=ndspWaveBuf{};
++        if(i==2 && resume)resumeBgm();
+     }
+     void pump(int i){
+         auto &v=voices[i];if(!v.active)return;
+@@ -137,21 +155,27 @@
+         const double frame=pos*opener.stream->rate();
+         const uint64_t first=frame>=opener.stream->totalFrames()?0:static_cast<uint64_t>(frame);
+         if(!opener.stream->seek(first))return;
+-        stop(i);v.source=std::move(opener.source);v.stream=std::move(opener.stream);
++        // Replacing an ME must not briefly resume the old background.
++        // Failed open/seek leaves the previous playback state intact.
++        stop(i,i!=2);v.source=std::move(opener.source);v.stream=std::move(opener.stream);
+         v.volume=clampVolume(volume);v.pitch=std::max(50,std::min(150,pitch));
+-        v.active=true;v.loop=loop;
++        v.active=true;v.loop=loop;v.lastPos=double(first)/v.stream->rate();
+         ndspChnSetFormat(i,v.stream->channels()==1?NDSP_FORMAT_MONO_PCM16:NDSP_FORMAT_STEREO_PCM16);
+         ndspChnSetInterp(i,NDSP_INTERP_LINEAR);
+         ndspChnSetRate(i,v.stream->rate()*v.pitch/100.f);mix(i);
++        // A newly requested BGM is also held if an ME is still active.
++        if(i==2 || (i==0 && voices[2].active))pauseBgm();
+         pump(i);
+     }
+     double pos(int i){
+         auto &v=voices[i];if(!v.active||!v.stream->rate())return 0;
++        if(v.pausedByMe)return v.lastPos;
+         const u16 seq=ndspChnGetWaveBufSeq(i);
+         for(auto &b:v.slots)if(b.buf.status==NDSP_WBUF_PLAYING && b.buf.sequence_id==seq) {
+             const auto frame=b.first+std::min<uint64_t>(ndspChnGetSamplePos(i),b.buf.nsamples);
+             const auto total=v.stream->totalFrames();
+-            return double(v.loop?frame%total:std::min(frame,total))/v.stream->rate();
++            v.lastPos=double(v.loop?frame%total:std::min(frame,total))/v.stream->rate();
++            return v.lastPos;
+         }
+         // No fabricated advancement while waiting for DSP to start.
+         return 0;

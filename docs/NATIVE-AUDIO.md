@@ -77,3 +77,22 @@ at expected tones, not just API positions. It distinguishes signal presence
 from certification of smooth playback; no game music or raw capture is
 required in source control. Use the HLE-only generated DSP test fixture in
 the emulator, not on physical hardware.
+
+## Musical-effect interruption candidate
+
+The pinned desktop audio implementation has an ME watcher that temporarily
+pauses BGM and resumes it afterwards. The initial NDSP candidate lacks that
+state transition. On the verified combined binary, the synthetic
+audio_interruption probe reproduced BGM advancing during ME, while BGS
+correctly kept advancing. Patch 0006 implements a narrow NDSP channel
+pause/resume: successful ME starts pause BGM, natural completion, explicit
+stop and fade completion resume it, replacement BGM remains paused, and
+explicitly stopped BGM does not restart. Failed ME opens preserve the current
+state. This uses immediate pause/resume, not the upstream desktop fade envelope.
+
+The C++14 mock-NDSP test compiles the actual patched implementation and
+checks state/queue behavior with synthetic WAV streams; UBSan passed. The
+real native cross-compile, Azahar output/position behavior, and smooth
+hardware transitions remain pending. The new combined CI gate covers
+ME pause, ambient continuity, natural/explicit/fade resume, new BGM during
+ME and no resurrection after stop. No game audio is included.

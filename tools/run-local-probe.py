@@ -20,7 +20,7 @@ P.add_argument("--runtime", type=Path, required=True)
 P.add_argument("--out", type=Path, required=True)
 P.add_argument("--timeout", type=int, default=120)
 P.add_argument("--require-native", action="store_true", help="Fail if native tile/audio capabilities fail")
-P.add_argument("--only", choices=["probe.rb","diagnostic.rb","atlas_pages.rb","save_roundtrip.rb","atlas_extended.rb","atlas_animation.rb","audio_formats.rb","audio_mp3.rb","audio_lifecycle.rb","atlas_stress.rb"], help="Run one probe")
+P.add_argument("--only", choices=["probe.rb","diagnostic.rb","atlas_pages.rb","save_roundtrip.rb","atlas_extended.rb","atlas_animation.rb","audio_formats.rb","audio_mp3.rb","audio_lifecycle.rb","atlas_stress.rb","audio_interruption.rb"], help="Run one probe")
 P.add_argument("--hle-dsp-fixture", action="store_true", help="Use generated non-executable DSP1 test container in isolated Azahar HLE SD only")
 ARGS = P.parse_args()
 ARGS.out.mkdir(parents=True, exist_ok=True)
@@ -50,16 +50,17 @@ with tempfile.TemporaryDirectory(prefix="tls-azahar-") as work:
            ("audio_formats.rb","audio-formats.txt","TLS_OGG COMPLETE",["TLS_OGG_POSITION PASS","TLS_OGG_BGS PASS"],False),
            ("audio_mp3.rb","audio-mp3.txt","TLS_MP3 COMPLETE",["TLS_MP3_POSITION PASS","TLS_MP3_BGS PASS"],False),
            ("audio_lifecycle.rb","audio-lifecycle.txt","TLS_LIFECYCLE COMPLETE",[f"TLS_{kind}_{ext} PASS" for kind in ("LOOP","FADE") for ext in ("WAV","OGG","MP3")]+["TLS_PITCH PASS","TLS_BGS_FADE PASS","TLS_RESTART_AUDIO PASS"],False),
-           ("atlas_stress.rb","atlas-stress.txt","TLS_STRESS COMPLETE",["TLS_STRESS_MAPS PASS","TLS_STRESS_AUDIO PASS"],False)]
+           ("atlas_stress.rb","atlas-stress.txt","TLS_STRESS COMPLETE",["TLS_STRESS_MAPS PASS","TLS_STRESS_AUDIO PASS"],False),
+           ("audio_interruption.rb","audio-interruption.txt","TLS_ME COMPLETE",[f"TLS_ME_{m} PASS" for m in ("PAUSE","BGS","NATURAL_RESUME","STOP_RESUME","REPLACEMENT","NO_RESURRECT")],False)]
     save_hash=None
     for script,result,sentinel,expects,hires in cases:
-        if script in ("audio_formats.rb","audio_mp3.rb","audio_lifecycle.rb","atlas_stress.rb") and not ARGS.only:continue
+        if script in ("audio_formats.rb","audio_mp3.rb","audio_lifecycle.rb","atlas_stress.rb","audio_interruption.rb") and not ARGS.only:continue
         if ARGS.only and script != ARGS.only and not (ARGS.only == "save_roundtrip.rb" and script == "save_restart.rb"): continue
-        if script in ("audio_formats.rb","audio_mp3.rb","audio_lifecycle.rb","atlas_stress.rb"):
+        if script in ("audio_formats.rb","audio_mp3.rb","audio_lifecycle.rb","atlas_stress.rb","audio_interruption.rb"):
             audio=game/"Audio/BGM"
             formats=[("ogg","libvorbis"),("mp3","libmp3lame")]
             for fmt,encoder in formats:
-                if script=="audio_lifecycle.rb" or (script=="atlas_stress.rb" and fmt=="mp3") or script==("audio_formats.rb" if fmt=="ogg" else "audio_mp3.rb"):
+                if script in ("audio_lifecycle.rb","audio_interruption.rb") or (script=="atlas_stress.rb" and fmt=="mp3") or script==("audio_formats.rb" if fmt=="ogg" else "audio_mp3.rb"):
                     subprocess.run(["ffmpeg","-hide_banner","-loglevel","error","-y","-i",str(audio/"tone.wav"),"-c:a",encoder,str(audio/("tone."+fmt))],check=True)
         config=json.loads((ROOT/"tests/rgss3/mkxp.json").read_text())
         config.update(customScript=script,enableHires=hires)

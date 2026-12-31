@@ -32,6 +32,9 @@ case "${2:-both}" in
     codec="$ROOT/patches/0005-mp3-streaming-draft.patch"
     git -C "$runtime" apply --check "$codec"
     git -C "$runtime" apply "$codec"
+    me="$ROOT/patches/0006-ndsp-me-interruption.patch"
+    git -C "$runtime" apply --check "$me"
+    git -C "$runtime" apply "$me"
     ;;
 esac
 echo "Experimental source applied; build and test before distributing."

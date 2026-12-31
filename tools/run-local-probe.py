@@ -18,6 +18,7 @@ P.add_argument("--runtime", type=Path, required=True)
 P.add_argument("--out", type=Path, required=True)
 P.add_argument("--timeout", type=int, default=120)
 P.add_argument("--require-native", action="store_true", help="Fail if native tile/audio capabilities fail")
+P.add_argument("--only", choices=["probe.rb","diagnostic.rb","atlas_pages.rb","save_roundtrip.rb"], help="Run one probe")
 ARGS = P.parse_args()
 ARGS.out.mkdir(parents=True, exist_ok=True)
 out=ARGS.out.resolve()
@@ -35,8 +36,11 @@ with tempfile.TemporaryDirectory(prefix="tls-azahar-") as work:
     subprocess.run([sys.executable,str(ROOT/"tools/probe-assets.py"),str(game/"Audio/BGM")],check=True)
     cases=[("probe.rb","tls-probe.txt","TLS_PROBE COMPLETE",["TLS_TILE PASS","TLS_AUDIO PASS"],True),
            ("diagnostic.rb","diagnostic.txt","TLS_DIAGNOSTIC COMPLETE",["TLS_BITMAP PASS","TLS_SPRITE PASS"],False),
-           ("atlas_pages.rb","atlas-pages.txt","TLS_PAGES COMPLETE",[f"TLS_PAGE_{i} PASS" for i in range(4)],False)]
+           ("atlas_pages.rb","atlas-pages.txt","TLS_PAGES COMPLETE",[f"TLS_PAGE_{i} PASS" for i in range(4)],False),
+           ("save_roundtrip.rb","save-roundtrip.txt","TLS_SAVE COMPLETE",["TLS_SAVE_TABLE PASS","TLS_SAVE_DATA PASS"],False),
+           ("save_restart.rb","save-restart.txt","TLS_RESTART COMPLETE",["TLS_SAVE_RESTART PASS"],False)]
     for script,result,sentinel,expects,hires in cases:
+        if ARGS.only and script != ARGS.only and not (ARGS.only == "save_roundtrip.rb" and script == "save_restart.rb"): continue
         config=json.loads((ROOT/"tests/rgss3/mkxp.json").read_text())
         config.update(customScript=script,enableHires=hires)
         (game/"mkxp.json").write_text(json.dumps(config))

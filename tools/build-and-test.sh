@@ -48,7 +48,7 @@ import json, sys
 from pathlib import Path
 root=Path(sys.argv[1])
 config=json.loads((root/"tests/rgss3/mkxp.json").read_text())
-for stem in ("probe","diagnostic","atlas_pages"):
+for stem in ("probe","diagnostic","atlas_pages","save_roundtrip"):
     c=dict(config, customScript=stem+".rb", enableHires=(stem=="probe"))
     (root/"build/probe"/(stem+".json")).write_text(json.dumps(c))
 PYCONFIG
@@ -67,6 +67,7 @@ probe() {
 probe probe tls-probe TLS_PROBE
 probe diagnostic diagnostic TLS_DIAGNOSTIC
 probe atlas_pages atlas-pages TLS_PAGES
+probe save_roundtrip save-roundtrip TLS_SAVE
 
 # Smoke script prints result lines with indentation; check explicit markers.
 gate() {
@@ -77,6 +78,8 @@ gate() {
 }
 gate diagnostic TLS_BITMAP
 gate diagnostic TLS_SPRITE
+gate save-roundtrip TLS_SAVE_TABLE
+gate save-roundtrip TLS_SAVE_DATA
 for page in 0 1 2 3; do gate atlas-pages "TLS_PAGE_$page"; done
 # Baseline documents known missing capabilities, independent candidates gate
 # only the feature they implement, and the combined runtime requires both.
@@ -90,7 +93,7 @@ case "$variant" in
 esac
 {
   echo "variant=$variant"
-  grep -Eh '^[[:space:]]*TLS_' "$ROOT/build/"{tls-probe,diagnostic,atlas-pages}.log || true
+  grep -Eh '^[[:space:]]*TLS_' "$ROOT/build/"{tls-probe,diagnostic,atlas-pages,save-roundtrip}.log || true
   echo "gates_exit=$failed"
   echo "Audio position is not a test of audible sound; no release certification."
 } | tee "$ROOT/build/capability.log"

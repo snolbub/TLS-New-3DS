@@ -24,5 +24,15 @@ The upstream renderer targets RGSS1 first. A successful RGSS1 engine check is
 not evidence that VX Ace's TilemapVX renderer works; the RGSS3 capability probe
 uses a synthetic tile, not a game map.
 
-Current baseline: v10 source/config checks and installer tests only. Native
-compile, emulator and physical verification are separate steps.
+Current baseline: combined native cross-build and synthetic Azahar RGSS3,
+WAV/OGG/MP3 playback, input, save restart and performance regression gates
+passed; see the dated cloud build log for exact run IDs and hashes. Actual
+New 3DS performance and full user-local compatibility remain unverified.
+
+A separate CI-only CIA smoke step creates disposable generic metadata and
+uses the documented makerom app descriptor, checks archive structure, and
+attempts installation and launch in a new Azahar profile. The package is
+not a release artifact: its fixed test title ID and generic access profile
+are not approved for physical installation. No CIA is uploaded until a
+reviewed device-test profile is available. The production packaging helper
+remains unchanged.

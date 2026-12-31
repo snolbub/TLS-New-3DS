@@ -382,3 +382,50 @@ guest FPS). Standalone screenshot grab could not access the local virtual
 display; actual new cloud screenshot quality remains pending. Static
 config positive and overwrite-rejection checks passed. No real console
 or CIA installation claimed.
+
+## ME patch: compiled, emulator-tested and independently captured
+
+Cloud run https://github.com/snolbub/TLS-New-3DS/actions/runs/53007866575
+commit c877b78fd9c6fc5ae9147eff39b719185fb7ba87 completed static and
+combined native runtime jobs successfully, with gates_exit=0. All six
+actual ME gates passed: BGM 1.0453 -> 1.1235 s during interruption,
+BGS 0.567 -> 0.9777 s, natural resumption 2.1208 s, explicit stop
+resumption 1.739 s, replacement held at 1.2 s, no stopped BGM resurrection.
+Stress screenshot unobstructed, with visible blue ground and magenta/yellow
+overlays; 24 map cycles at 48.79 guest FPS, save restart/hash and 12/12
+input triggers passed. Not a real console measurement.
+
+Artifact 18348126784, downloaded and CRC checked: ZIP 24,793,949 bytes,
+SHA256 8d4cceee917de7418882339c68da5c4f6f5f165ba599a929d2bd4446fff09fa7.
+Native 3dsx 10,986,888 bytes,
+SHA256 96c6e2a43fb31f4677dd292788a549f9bab6d88270516253d37f88ac2f06247a.
+Preserve this verified development binary.
+
+Independent local Azahar replay of exactly this artifact with real
+emulated audio output captured through PulseAudio: all six interruption
+gates passed. BGM held 1.0648 -> 1.1528 s while BGS advanced
+0.567 -> 0.9875 s. Natural resume 2.155 s, stop resume 1.7244 s,
+replacement held 1.2 s, later advanced 1.8844 s. 992105 captured stereo
+frames, 77 active 100ms windows; 22 windows contained significant 880 Hz
+ME (over 10% band energy). ZERO of those contained significant 440 Hz BGM
+(over 10%); 19 contained 330 Hz ambient (over 5%). Prior build had BGM
+overlap in 12 of 14 ME windows. This demonstrates real emulator signal
+separation for synthetic samples, not physical hardware or original music.
+
+## Added isolated CIA packaging smoke gate
+
+New CI step after existing runtime gates creates original geometric icon
+and banner, silent WAV, and a disposable test-homebrew RSF. makerom's
+generic app descriptor is deliberately not a reviewed New 3DS release
+access profile. CI checks CIA section boundaries, single unencrypted
+NCCH program ID, then attempts a fresh-profile Azahar install and runs
+the existing diagnostic script directly from the installed content.
+The archive itself is NOT uploaded; only the build/install/probe logs
+are retained. Neither the test ID nor profile is intended for real
+hardware or public distribution. No game data, saves or keys are included.
+Host source, metadata generation, three malformed structural negative
+controls, shell syntax, and Python compile checks passed. Actual
+makerom, Azahar install and diagnostic launch remain pending cloud run.
+Next: inspect the package step's logs, fix any generation/installation
+blockers, then review the actual New 3DS access profile and runtime SD
+mount assumptions before considering a device-test CIA.

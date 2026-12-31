@@ -18,6 +18,7 @@ P = argparse.ArgumentParser(description=__doc__)
 P.add_argument("--azahar", type=Path, required=True, help="Azahar binary or extracted AppRun")
 P.add_argument("--runtime", type=Path, required=True)
 P.add_argument("--out", type=Path, required=True)
+P.add_argument("--install-test-cia", action="store_true", help="Install a disposable CI-only CIA before launching its installed content")
 P.add_argument("--timeout", type=int, default=120)
 P.add_argument("--require-native", action="store_true", help="Fail if native tile/audio capabilities fail")
 P.add_argument("--only", choices=["probe.rb","diagnostic.rb","atlas_pages.rb","save_roundtrip.rb","atlas_extended.rb","atlas_animation.rb","audio_formats.rb","audio_mp3.rb","audio_lifecycle.rb","atlas_stress.rb","audio_interruption.rb"], help="Run one probe")
@@ -40,6 +41,21 @@ with tempfile.TemporaryDirectory(prefix="tls-azahar-") as work:
     if ARGS.hle_dsp_fixture:
         subprocess.run([sys.executable,str(ROOT/"tools/generate-hle-dsp-fixture.py"),str(base.parent/"3ds/dspfirm.cdc")],check=True)
     subprocess.run([sys.executable,str(ROOT/"tools/probe-assets.py"),str(game/"Audio/BGM")],check=True)
+    runtime=ARGS.runtime.resolve()
+    if ARGS.install_test_cia:
+        if ARGS.only!="diagnostic.rb" or runtime.suffix.lower()!=".cia":
+            P.error("--install-test-cia requires a CIA and --only diagnostic.rb")
+        with (out/"cia-install.log").open("w") as log:
+            completed=subprocess.run([str(ARGS.azahar.resolve()),"--install",str(runtime)],
+                                     env=env,stdout=log,stderr=subprocess.STDOUT,timeout=90)
+        install_log=(out/"cia-install.log").read_text(errors="replace")
+        print(install_log,end="")
+        installed=list((home/".local/share/azahar-emu").glob(
+            "**/title/00040000/0ff2a100/content/*.app"))
+        if completed.returncode or len(installed)!=1:
+            sys.exit("CIA_INSTALL FAIL: expected one installed test title")
+        print("CIA_INSTALL PASS")
+        runtime=installed[0]
     cases=[("probe.rb","tls-probe.txt","TLS_PROBE COMPLETE",["TLS_TILE PASS","TLS_AUDIO PASS"],True),
            ("diagnostic.rb","diagnostic.txt","TLS_DIAGNOSTIC COMPLETE",["TLS_BITMAP PASS","TLS_SPRITE PASS"],False),
            ("atlas_pages.rb","atlas-pages.txt","TLS_PAGES COMPLETE",[f"TLS_PAGE_{i} PASS" for i in range(4)],False),
@@ -72,7 +88,7 @@ with tempfile.TemporaryDirectory(prefix="tls-azahar-") as work:
         for stale in (res,runtime_log,azahar_log):
             stale.unlink(missing_ok=True)
         with (out/(result+".host.log")).open("w") as log:
-            proc=subprocess.Popen([str(ARGS.azahar.resolve()),str(ARGS.runtime.resolve())],env=env,stdout=log,stderr=subprocess.STDOUT)
+            proc=subprocess.Popen([str(ARGS.azahar.resolve()),str(runtime)],env=env,stdout=log,stderr=subprocess.STDOUT)
             try:
                 end=time.monotonic()+ARGS.timeout
                 while time.monotonic()<end and proc.poll() is None:

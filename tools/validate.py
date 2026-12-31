@@ -59,3 +59,33 @@ with tempfile.TemporaryDirectory() as td:
     else:
         raise AssertionError("test profile overwrite unexpectedly permitted")
 print("PASS: isolated Azahar update check disabled")
+
+# Fake CIA header/content ONLY: validates structural parser negative controls.
+# This is not an installable archive or a signature test.
+spec=importlib.util.spec_from_file_location("cia_smoke",ROOT/"tools/cia-smoke.py")
+cia_smoke=importlib.util.module_from_spec(spec)
+spec.loader.exec_module(cia_smoke)
+with tempfile.TemporaryDirectory() as td:
+    tmp=Path(td)
+    cia_smoke.generate(tmp/"metadata")
+    assert (tmp/"metadata/icon.png").read_bytes()[:8]==b"\x89PNG\r\n\x1a\n"
+    with __import__("wave").open(str(tmp/"metadata/silence.wav"),"rb") as w:
+        assert w.readframes(w.getnframes())==bytes(44100*4)
+    cia=tmp/"fake.cia"
+    start=0x2100
+    b=bytearray(start+0x200)
+    struct.pack_into("<IHHIIIIQ",b,0,0x2020,0,0,64,64,64,0,0x200)
+    b[32]=0x80
+    b[start+0x100:start+0x104]=b"NCCH"
+    struct.pack_into("<Q",b,start+0x118,cia_smoke.TITLE_ID)
+    cia.write_bytes(b)
+    assert cia_smoke.inspect(cia)["content_size"]==0x200
+    for bad in (b[:-1],b[:32]+b"\xC0"+b[33:],b[:start+0x100]+b"FAIL"+b[start+0x104:]):
+        cia.write_bytes(bad)
+        try:
+            cia_smoke.inspect(cia)
+        except ValueError:
+            pass
+        else:
+            raise AssertionError("malformed CIA structure unexpectedly accepted")
+print("PASS: synthetic CIA metadata and structural checks")

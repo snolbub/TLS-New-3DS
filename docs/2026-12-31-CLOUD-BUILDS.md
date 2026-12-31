@@ -922,3 +922,49 @@ both render profiles and check VRAM failures and visible opening
 dialogue, then progression, audio and save/restart. Smaller cache
 may increase allocations; benchmark after fix. Original assets
 and save files unchanged. Current CIA is not release-ready.
+
+
+## Distinguish authored darkness from render failures; baseline reproduction
+
+Read-only private audit of all 977 supplied map records: 53 entirely
+empty tile grids, 924 nonempty grids, 317942 of 917741 cells have
+no tile in layers 0–2, zero parse failures. The actual opening map
+is 17x13 with all 221 cells empty across all four table layers.
+Consequently an empty/black world there is intentional; invisible
+dialogue, not missing opening tiles, is the blocker. Do not replace
+empty tiles, skip the original fade, or alter game events to hide it.
+No game data, scripts, screenshots or saves committed.
+
+Created generated-only vram_pressure.rb; local commit 00ddd43.
+Exact prior installed CIA NCCH hash
+bd124fcc6f58c44daf498537748462e579c245a202e446241841592bb431a408.
+Light workload: six live scene-sized render targets, 12 cycles of
+disposed temporary targets, independent window over dark world:
+8/8 checks passed. Added 24 generated 512x512 RGBA8 live textures
+(24 MiB), no audio assets or game data. Heavy workload: asset sample
+and intended dark world passed, all six live render target samples
+and dialogue sample failed (black; 2/9 passed). Native log reported
+out of VRAM for render targets at 1024x512, 1024x128, 512x256,
+out of linear memory for textures and VRAM readback. This reproduces
+the actual missing-dialogue failure under bounded synthetic pressure.
+The window background being black is not itself a failure criterion.
+Baseline did not pass; do not report the new test as green.
+Smoke test ran with no audio/DSP fixture; no audio result claimed.
+
+New test/runner commits 1d5e56b2dad1542ecefa0e71552534bf01b2729a
+and ceb8d2a0f6df56b533958087fbd6025732b0ee5d on
+development/vram-pressure-regression. Kept separate from running
+memory patch workflow 53054888215, which passed static checks but
+native build still in progress; no restart or duplicate requested.
+Run this exact probe against resulting native CIA, compare all
+samples and allocation logs. If cached target repair is insufficient,
+investigate linear heap budget: prior ELF shows weak
+__ctru_linear_heap_size and __system_allocateHeaps symbols; upstream
+libctru default allocator caps automatic linear heap at 32 MiB
+when memory is otherwise abundant (verify actual linked version and
+available application commit before changing). Consider an adaptive
+New 3DS heap allocation policy that preserves normal Ruby heap
+headroom and falls back on lower-memory launches. Original PC
+comparison cannot run here because Wine/native Windows RGSS runtime
+execution is unavailable; source grid audit is direct evidence of
+intentional blank areas.

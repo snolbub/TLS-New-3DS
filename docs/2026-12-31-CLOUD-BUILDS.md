@@ -636,3 +636,64 @@ DSP firmware is packaged. Download remains conditional on that run.
 Human physical validation is still necessary; actual audio fidelity is
 an open issue. Next inspect makerom, device exheader and installed probe
 logs; repair genuine failures, then consider limited device testing.
+
+## Device-test CIA artifact: green and independently verified
+
+Targeted run https://github.com/snolbub/TLS-New-3DS/actions/runs/53021929233,
+packaging commit 32b518a2786eaa19463ce5f198c18ec5bf45f9e7, completed all
+steps successfully. Exact verified prior ELF and 3dsx SHA checks passed.
+The explicit profile generated a 7,061,440-byte CIA, title
+000400000ff2a200, content ID b0ab18c6, NCCH SHA256
+695da9a4a1dd5163bf0f010e5a293eed7c03baa06c58134658b51c52f6ad525a;
+CIA SHA256 5ab86fc9df4af50b1555a6defada74936496cce213fb627d02553bdd36d37b4c.
+Both CIA installs matched content hash, actual New3DS profile header
+checks (124MB, 804MHz/L2 requested, exact SD-only/ARM9 and service flags)
+passed; all six device probes in named test game folder passed, save
+hash stable, installed-input 12/12 and six DOWN repeat events passed.
+Artifact 18352683685 (5,602,463-byte archive) is a device-test-only
+generic runtime, not a game or release; evidence artifact 18353208869.
+Downloaded archive independently, ZIP CRC verified and ZIP SHA256
+e19755ac9ff8399da981a00ad5aa4231a885d76f627b68a84cc08d97bcf674f6.
+Actual CIA SHA256SUMS.txt and full structural/profile/TMD checks passed
+locally. No physical hardware verification; optional download is
+https://github.com/snolbub/TLS-New-3DS/actions/runs/53021929233/artifacts/18352683685.
+
+## Exact CIA audio capture and direct host control
+
+Local Azahar 2127.1.1 installed the exact above CIA, checked installed
+NCCH digest, and executed continuity script via named game folder.
+Guest WAV/OGG/MP3 loop/position tests all passed: advances 297/297/298,
+zero zero positions. Paired control recorded direct synthetic host PCM
+through the same PulseAudio null sink and capture method (150ms latency):
+775549 frames; 50/51/51 dominant windows, ZERO missing-band and
+low-power gaps in every phase. Actual installed CIA capture 1,591,941
+frames: WAV 51 dominant windows, 100ms missing-band/0ms low-power (pass
+diagnostic threshold); OGG 51, 200ms/0ms; MP3 60, 800ms/50ms (both fail).
+Host control strongly suggests the defect is not the basic capture
+pipeline, but cannot distinguish Azahar audio scheduling/HLE or actual
+native runtime. No smooth audio certification. Earlier cloud run
+53018399447 still active at its dedicated capture step; not cancelled or
+duplicated, no final signal result yet.
+
+## Text readability and optional larger font profile
+
+New synthetic text test supplies a local freely licensed DejaVu Sans TTF
+(no game font), draws 24/22/18-point ordinary text at 544x416, original
+v10 0.577 framebuffer scale, tests font discovery and actual light glyph
+pixels from snapshot. Both local installs of exact candidate succeeded.
+v10 1.08 scale: title 1255 bright pixels (223x23 logical bounds), prompt
+774 (176x19), menu 944 (213x16), small 573 (175x12). At 1.22 scale:
+title 1392 (254x24), prompt 966 (204x23), menu 896 (244x17),
+small 900 (194x14). All 10 font/text gates across both runs passed.
+Inspected actual 314x240 displayed area screenshots: larger profile
+makes synthetic menu and small text easier to read. Capture during slow
+snapshot scan is not a frame-rate benchmark. No actual game dialogue or
+font tested; longer real text may clip/reflow. Preserve the default and
+offer only optional source config 3ds_large_text_settings.json, changing
+fontScale alone. Added screenshot/scale options to local harness and
+dedicated text-only CI workflow with exact same CIA artifact. It does
+not duplicate the running full/audio workflow or repackage the verified
+candidate. Static tests, Python compilation and YAML parsing passed.
+Next inspect cloud screenshots, compare near-capacity text and actual
+hardware rendering when available, and investigate the outstanding
+audio distortion.

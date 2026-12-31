@@ -2,6 +2,10 @@ name: New 3DS device-test candidate from verified ELF
 on:
   push:
     branches: [development/new3ds-device-test]
+    paths:
+      - packaging/new3ds-device-test.rsf
+      - packaging/verified-runtime.sha256
+      - tools/package-device-test.sh
   workflow_dispatch:
 permissions:
   contents: read

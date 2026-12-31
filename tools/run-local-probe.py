@@ -20,15 +20,23 @@ P.add_argument("--azahar", type=Path, required=True, help="Azahar binary or extr
 P.add_argument("--runtime", type=Path, required=True)
 P.add_argument("--out", type=Path, required=True)
 P.add_argument("--install-test-cia", action="store_true", help="Install a disposable CI-only CIA before launching its installed content")
+P.add_argument("--font-fixture", type=Path, help="Local freely licensed DejaVu Sans TTF for text regression")
+P.add_argument("--text-font-scale",type=float,default=1.08,help="Test-only text scaling profile (default v10)")
+P.add_argument("--text-font-hinting",type=int,choices=(0,1,2,3),default=0,help="Test-only SDL_ttf hinting mode")
+P.add_argument("--screenshot", action="store_true", help="Capture disposable X11 display after each completed probe")
 P.add_argument("--games-folder", action="store_true", help="Test a single named installation under rmxp3ds/games")
 P.add_argument("--timeout", type=int, default=120)
 P.add_argument("--require-native", action="store_true", help="Fail if native tile/audio capabilities fail")
-P.add_argument("--only", action="append", choices=["probe.rb","diagnostic.rb","atlas_pages.rb","save_roundtrip.rb","atlas_extended.rb","atlas_animation.rb","audio_formats.rb","audio_mp3.rb","audio_lifecycle.rb","atlas_stress.rb","audio_interruption.rb","audio_continuity.rb"], help="Run selected probes in suite order; repeat to select multiple")
+P.add_argument("--only", action="append", choices=["probe.rb","diagnostic.rb","atlas_pages.rb","save_roundtrip.rb","atlas_extended.rb","atlas_animation.rb","audio_formats.rb","audio_mp3.rb","audio_lifecycle.rb","atlas_stress.rb","audio_interruption.rb","audio_continuity.rb","text_readability.rb"], help="Run selected probes in suite order; repeat to select multiple")
 P.add_argument("--hle-dsp-fixture", action="store_true", help="Use generated non-executable DSP1 test container in isolated Azahar HLE SD only")
 ARGS = P.parse_args()
 selected=set(ARGS.only or [])
 if ARGS.install_test_cia and (not selected or ARGS.runtime.suffix.lower()!=".cia"):
     P.error("--install-test-cia requires a CIA and explicit --only probes")
+if not 0.8<=ARGS.text_font_scale<=1.5:
+    P.error("text scale must be between 0.8 and 1.5")
+if "text_readability.rb" in selected and not (ARGS.font_fixture and ARGS.font_fixture.is_file()):
+    P.error("text readability requires an explicit local DejaVu Sans TTF fixture")
 if "save_roundtrip.rb" in selected:
     selected.add("save_restart.rb")
 ARGS.out.mkdir(parents=True, exist_ok=True)
@@ -50,6 +58,9 @@ with tempfile.TemporaryDirectory(prefix="tls-azahar-") as work:
     if ARGS.hle_dsp_fixture:
         subprocess.run([sys.executable,str(ROOT/"tools/generate-hle-dsp-fixture.py"),str(base.parent/"3ds/dspfirm.cdc")],check=True)
     subprocess.run([sys.executable,str(ROOT/"tools/probe-assets.py"),str(game/"Audio/BGM")],check=True)
+    if "text_readability.rb" in selected:
+        (game/"Fonts").mkdir()
+        shutil.copyfile(ARGS.font_fixture,game/"Fonts/DejaVuSans.ttf")
     runtime=ARGS.runtime.resolve()
     if ARGS.install_test_cia:
         runtime=install_test_cia(ARGS.azahar,runtime,home,out,env)
@@ -65,11 +76,12 @@ with tempfile.TemporaryDirectory(prefix="tls-azahar-") as work:
            ("audio_lifecycle.rb","audio-lifecycle.txt","TLS_LIFECYCLE COMPLETE",[f"TLS_{kind}_{ext} PASS" for kind in ("LOOP","FADE") for ext in ("WAV","OGG","MP3")]+["TLS_PITCH PASS","TLS_BGS_FADE PASS","TLS_RESTART_AUDIO PASS"],False),
            ("atlas_stress.rb","atlas-stress.txt","TLS_STRESS COMPLETE",["TLS_STRESS_MAPS PASS","TLS_STRESS_AUDIO PASS"],False),
            ("audio_interruption.rb","audio-interruption.txt","TLS_ME COMPLETE",[f"TLS_ME_{m} PASS" for m in ("PAUSE","BGS","NATURAL_RESUME","STOP_RESUME","REPLACEMENT","NO_RESURRECT")],False),
-           ("audio_continuity.rb","audio-continuity.txt","TLS_CONTINUITY COMPLETE",[f"TLS_CONTINUITY_{ext} PASS" for ext in ("WAV","OGG","MP3")],False)]
+           ("audio_continuity.rb","audio-continuity.txt","TLS_CONTINUITY COMPLETE",[f"TLS_CONTINUITY_{ext} PASS" for ext in ("WAV","OGG","MP3")],False),
+           ("text_readability.rb","text-readability.txt","TLS_TEXT COMPLETE",[f"TLS_TEXT_{tag} PASS" for tag in ("FONT","TITLE","PROMPT","MENU","SMALL")],True)]
     save_hash=None
     executed=set()
     for script,result,sentinel,expects,hires in cases:
-        if script in ("audio_formats.rb","audio_mp3.rb","audio_lifecycle.rb","atlas_stress.rb","audio_interruption.rb","audio_continuity.rb") and not selected:continue
+        if script in ("audio_formats.rb","audio_mp3.rb","audio_lifecycle.rb","atlas_stress.rb","audio_interruption.rb","audio_continuity.rb","text_readability.rb") and not selected:continue
         if selected and script not in selected: continue
         if script in ("audio_formats.rb","audio_mp3.rb","audio_lifecycle.rb","atlas_stress.rb","audio_interruption.rb","audio_continuity.rb"):
             audio=game/"Audio/BGM"
@@ -80,6 +92,8 @@ with tempfile.TemporaryDirectory(prefix="tls-azahar-") as work:
         executed.add(script)
         config=json.loads((ROOT/"tests/rgss3/mkxp.json").read_text())
         config.update(customScript=script,enableHires=hires)
+        if script=="text_readability.rb":
+            config.update(fontScale=ARGS.text_font_scale,fontHinting=ARGS.text_font_hinting,smoothScaling=0,smoothScalingDown=1)
         (game/"mkxp.json").write_text(json.dumps(config))
         shutil.copy(ROOT/"tests/rgss3"/script,game/script)
         res=base/"test"/result
@@ -97,6 +111,11 @@ with tempfile.TemporaryDirectory(prefix="tls-azahar-") as work:
                 text=res.read_text(errors="replace") if res.exists() else "TIMEOUT OR PROCESS EXIT\n"
                 (out/result).write_text(text)
                 print(text,end="")
+                if ARGS.screenshot and sentinel in text:
+                    try:
+                        subprocess.run(["import","-window","root",str(out/(result+".png"))],env=env,timeout=15,check=True)
+                    except (OSError,subprocess.SubprocessError) as e:
+                        print("PROBE_SCREENSHOT unavailable:",e,flush=True)
                 if sentinel not in text:failed=True
                 elif not all(item in text for item in expects) and (script!="probe.rb" or ARGS.require_native):failed=True
                 if ARGS.require_native and script=="atlas_animation.rb":

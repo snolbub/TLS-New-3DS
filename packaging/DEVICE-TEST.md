@@ -39,3 +39,14 @@ Do not treat this as a polished game or a stable release.
   internal savedata allocation; game saves remain in the selected SD folder.
 
 This is an optional development test, not a requirement to participate.
+
+## Optional larger text experiment
+
+The default v10 compatibility configuration is unchanged. For a local
+test only, the repository's newer `compat/v10/3ds_large_text_settings.json`
+sets fontScale to 1.22 instead of 1.08. Both profiles passed synthetic
+font rendering on the exact installed emulator CIA; the larger profile
+improved the smallest test line but may clip or reflow real game text.
+Back up your existing mkxp.json first; to try the option copy the larger
+profile over mkxp.json in your game folder, and restore the backup if
+anything is cut off. Do not replace game assets or saves.

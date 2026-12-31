@@ -1,0 +1,66 @@
+name: Installed device-test CIA text regression
+on:
+  push:
+    branches: [development/new3ds-device-test]
+    paths:
+      - tests/rgss3/text_readability.rb
+      - tools/run-local-probe.py
+      - compat/v10/3ds_large_text_settings.json
+      - .github/workflows/device-quality.yml
+  workflow_dispatch:
+permissions:
+  contents: read
+  actions: read
+concurrency:
+  group: tls-device-quality-${{ github.ref }}
+  cancel-in-progress: false
+jobs:
+  readability:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          submodules: recursive
+          persist-credentials: false
+      - run: python3 tools/validate.py
+      - name: Download exact verified New 3DS device-test CIA
+        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
+        with:
+          github-token: ${{ secrets.GITHUB_TOKEN }}
+          run-id: 53021929233
+          name: New3DS-DEVICE-TEST-NOT-RELEASE-32b518a2786eaa19463ce5f198c18ec5bf45f9e7
+          path: build/prior-cia
+      - name: Verify candidate and prepare test font and emulator
+        run: |
+          (cd build/prior-cia && sha256sum -c SHA256SUMS.txt)
+          echo "5ab86fc9df4af50b1555a6defada74936496cce213fb627d02553bdd36d37b4c  build/prior-cia/RGSS3-New3DS-DEVICE-TEST.cia" | sha256sum -c
+          sudo apt-get update && sudo apt-get install -y fonts-dejavu-core
+          cp /usr/share/fonts/truetype/dejavu/DejaVuSans.ttf build/prior-cia/
+          bash tools/bootstrap-upstream.sh
+          docker build --tag tls-rmxp3ds:baseline upstream/rmxp3ds/.devcontainer
+      - name: Standard and larger text profiles with screenshot
+        run: |
+          set -o pipefail
+          docker run --rm --user "$(id -u):$(id -g)" -e HOME=/tmp \
+            -v "$PWD:/workspaces/tls" -w /workspaces/tls tls-rmxp3ds:baseline bash -c '
+              set -euo pipefail
+              for scale in 1.08 1.22; do
+                xvfb-run -a -s "-screen 0 1280x900x24" python3 tools/run-local-probe.py \
+                  --azahar /opt/tools/azahar/AppRun --runtime build/prior-cia/RGSS3-New3DS-DEVICE-TEST.cia \
+                  --out "build/readability-$scale" --only text_readability.rb --text-font-scale "$scale" \
+                  --install-test-cia --games-folder --font-fixture build/prior-cia/DejaVuSans.ttf \
+                  --screenshot --require-native --timeout 120
+                test -s "build/readability-$scale/text-readability.txt.png"
+              done
+            ' 2>&1 | tee build/readability.log
+      - if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: text-readability-evidence-${{ github.sha }}
+          path: |
+            build/readability.log
+            build/readability-1.08/
+            build/readability-1.22/
+          if-no-files-found: ignore
+          retention-days: 14

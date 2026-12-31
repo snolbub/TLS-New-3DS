@@ -56,11 +56,6 @@ jobs:
                 --install-test-cia --hle-dsp-fixture --timeout 120 --require-native
               xvfb-run -a -s "-screen 0 1280x900x24" bash -c "python3 /workspaces/tls/tools/run-input-probe.py --azahar /opt/tools/azahar/AppRun --runtime /workspaces/tls/build/cia-smoke/runtime-test.cia --out /workspaces/tls/build/cia-input --display \$DISPLAY --install-test-cia --v10"
             ' 2>&1 | tee build/cia-smoke.log
-      - name: Synthetic PCM continuity diagnostic
-        if: matrix.variant == 'both-mp3' && success()
-        run: |
-          set -o pipefail
-          bash tools/capture-audio-continuity.sh 2>&1 | tee build/pcm-continuity.log
       - if: always()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
         with:
@@ -79,3 +74,9 @@ jobs:
             build/continuity/*.txt
           if-no-files-found: ignore
           retention-days: 14
+      - name: Synthetic PCM continuity diagnostic
+        if: matrix.variant == 'both-mp3' && success()
+        timeout-minutes: 6
+        run: |
+          set -o pipefail
+          bash tools/capture-audio-continuity.sh 2>&1 | tee build/pcm-continuity.log

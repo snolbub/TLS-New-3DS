@@ -37,4 +37,11 @@ case "${2:-both}" in
     git -C "$runtime" apply "$me"
     ;;
 esac
+case "${2:-both}" in
+  atlas|both|1|both-ogg|both-mp3)
+    memory="$ROOT/patches/0008-vram-cache-budget.patch"
+    git -C "$runtime" apply --check "$memory"
+    git -C "$runtime" apply "$memory"
+    ;;
+esac
 echo "Experimental source applied; build and test before distributing."

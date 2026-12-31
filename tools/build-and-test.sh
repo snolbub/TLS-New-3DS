@@ -63,7 +63,7 @@ import json, sys
 from pathlib import Path
 root=Path(sys.argv[1])
 config=json.loads((root/"tests/rgss3/mkxp.json").read_text())
-for stem in ("probe","diagnostic","atlas_pages","save_roundtrip","atlas_extended","atlas_animation","audio_formats","audio_mp3"):
+for stem in ("probe","diagnostic","atlas_pages","save_roundtrip","atlas_extended","atlas_animation","audio_formats","audio_mp3","audio_lifecycle","atlas_stress"):
     c=dict(config, customScript=stem+".rb", enableHires=(stem=="probe"))
     (root/"build/probe"/(stem+".json")).write_text(json.dumps(c))
 PYCONFIG
@@ -92,6 +92,22 @@ if [[ "$variant" == *-ogg || "$variant" == both-mp3 ]]; then
 fi
 if [[ "$variant" == both-mp3 ]]; then
   probe audio_mp3 audio-mp3 TLS_MP3 --sd-file /workspaces/tls/build/probe/tone.mp3=rmxp3ds/game/Audio/BGM/tone.mp3
+  probe audio_lifecycle audio-lifecycle TLS_LIFECYCLE \
+    --sd-file /workspaces/tls/build/probe/tone.ogg=rmxp3ds/game/Audio/BGM/tone.ogg \
+    --sd-file /workspaces/tls/build/probe/tone.mp3=rmxp3ds/game/Audio/BGM/tone.mp3
+  probe atlas_stress atlas-stress TLS_STRESS \
+    --sd-file /workspaces/tls/build/probe/tone.mp3=rmxp3ds/game/Audio/BGM/tone.mp3
+  # Keep the SD directory across both launches, and compare the bytes after
+  # restoring the synthetic Marshal payload. No actual save is uploaded.
+  if ! run timeout 300 xvfb-run -a -s "-screen 0 1280x900x24" bash -c '
+    python3 /workspaces/tls/tools/run-local-probe.py \
+      --azahar /opt/tools/azahar/AppRun \
+      --runtime runtime/build-3ds/mkxp/mkxp-z.3dsx \
+      --out /workspaces/tls/build/save-restart --only save_roundtrip.rb \
+      --timeout 120 --hle-dsp-fixture
+  ' 2>&1 | tee "$ROOT/build/save-restart.log"; then
+    failed=1
+  fi
   # Drive real emulated inputs in an isolated Xvfb display rather than just
   # testing Ruby cursor functions in isolation.
   if ! run timeout 180 xvfb-run -a -s "-screen 0 1280x900x24" bash -c '
@@ -135,12 +151,21 @@ fi
 if [[ "$variant" == both-mp3 ]]; then
   gate audio-mp3 TLS_MP3_POSITION
   gate audio-mp3 TLS_MP3_BGS
+  for format in WAV OGG MP3; do
+    gate audio-lifecycle "TLS_LOOP_$format"
+    gate audio-lifecycle "TLS_FADE_$format"
+  done
+  for marker in TLS_PITCH TLS_BGS_FADE TLS_RESTART_AUDIO; do gate audio-lifecycle "$marker"; done
+  gate atlas-stress TLS_STRESS_MAPS
+  gate atlas-stress TLS_STRESS_AUDIO
+  gate save-restart TLS_SAVE_RESTART
+  gate save-restart TLS_SAVE_HOST_HASH
 fi
 {
   echo "variant=$variant"
   grep -Eh '^[[:space:]]*TLS_' "$ROOT/build/"{tls-probe,diagnostic,atlas-pages,save-roundtrip,atlas-extended,atlas-animation}.log || true
   if [[ "$variant" == *-ogg || "$variant" == both-mp3 ]]; then grep -Eh "^[[:space:]]*TLS_" "$ROOT/build/audio-formats.log" || true; fi
-  if [[ "$variant" == both-mp3 ]]; then grep -Eh "^[[:space:]]*TLS_" "$ROOT/build/audio-mp3.log" || true; fi
+  if [[ "$variant" == both-mp3 ]]; then grep -Eh "^[[:space:]]*TLS_" "$ROOT/build/"{audio-mp3,audio-lifecycle,atlas-stress,save-restart}.log || true; fi
   echo "gates_exit=$failed"
   echo "Audio position is not a test of audible sound; no release certification."
 } | tee "$ROOT/build/capability.log"

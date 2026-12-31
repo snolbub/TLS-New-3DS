@@ -3,6 +3,7 @@
 Needs a working display (e.g. xvfb-run on Linux). No game data is used.
 """
 import argparse
+import hashlib
 import json
 import os
 from pathlib import Path
@@ -11,6 +12,7 @@ import subprocess
 import sys
 import tempfile
 import time
+from azahar_test_config import seed_test_config
 ROOT = Path(__file__).resolve().parents[1]
 P = argparse.ArgumentParser(description=__doc__)
 P.add_argument("--azahar", type=Path, required=True, help="Azahar binary or extracted AppRun")
@@ -18,7 +20,7 @@ P.add_argument("--runtime", type=Path, required=True)
 P.add_argument("--out", type=Path, required=True)
 P.add_argument("--timeout", type=int, default=120)
 P.add_argument("--require-native", action="store_true", help="Fail if native tile/audio capabilities fail")
-P.add_argument("--only", choices=["probe.rb","diagnostic.rb","atlas_pages.rb","save_roundtrip.rb","atlas_extended.rb","atlas_animation.rb","audio_formats.rb","audio_mp3.rb"], help="Run one probe")
+P.add_argument("--only", choices=["probe.rb","diagnostic.rb","atlas_pages.rb","save_roundtrip.rb","atlas_extended.rb","atlas_animation.rb","audio_formats.rb","audio_mp3.rb","audio_lifecycle.rb","atlas_stress.rb"], help="Run one probe")
 P.add_argument("--hle-dsp-fixture", action="store_true", help="Use generated non-executable DSP1 test container in isolated Azahar HLE SD only")
 ARGS = P.parse_args()
 ARGS.out.mkdir(parents=True, exist_ok=True)
@@ -27,6 +29,7 @@ env=os.environ.copy()
 failed=False
 with tempfile.TemporaryDirectory(prefix="tls-azahar-") as work:
     home=Path(work)
+    seed_test_config(home)
     env.update(HOME=str(home), XDG_DATA_HOME=str(home/".local/share"),
                XDG_CONFIG_HOME=str(home/".config"), XDG_CACHE_HOME=str(home/".cache"),
                XDG_STATE_HOME=str(home/".local/state"), LIBGL_ALWAYS_SOFTWARE="1")
@@ -45,19 +48,28 @@ with tempfile.TemporaryDirectory(prefix="tls-azahar-") as work:
            ("atlas_extended.rb","atlas-extended.txt","TLS_MIXED COMPLETE",[],False),
            ("atlas_animation.rb","atlas-animation.txt","TLS_FRAME COMPLETE",[],False),
            ("audio_formats.rb","audio-formats.txt","TLS_OGG COMPLETE",["TLS_OGG_POSITION PASS","TLS_OGG_BGS PASS"],False),
-           ("audio_mp3.rb","audio-mp3.txt","TLS_MP3 COMPLETE",["TLS_MP3_POSITION PASS","TLS_MP3_BGS PASS"],False)]
+           ("audio_mp3.rb","audio-mp3.txt","TLS_MP3 COMPLETE",["TLS_MP3_POSITION PASS","TLS_MP3_BGS PASS"],False),
+           ("audio_lifecycle.rb","audio-lifecycle.txt","TLS_LIFECYCLE COMPLETE",[f"TLS_{kind}_{ext} PASS" for kind in ("LOOP","FADE") for ext in ("WAV","OGG","MP3")]+["TLS_PITCH PASS","TLS_BGS_FADE PASS","TLS_RESTART_AUDIO PASS"],False),
+           ("atlas_stress.rb","atlas-stress.txt","TLS_STRESS COMPLETE",["TLS_STRESS_MAPS PASS","TLS_STRESS_AUDIO PASS"],False)]
+    save_hash=None
     for script,result,sentinel,expects,hires in cases:
-        if script in ("audio_formats.rb","audio_mp3.rb") and not ARGS.only:continue
+        if script in ("audio_formats.rb","audio_mp3.rb","audio_lifecycle.rb","atlas_stress.rb") and not ARGS.only:continue
         if ARGS.only and script != ARGS.only and not (ARGS.only == "save_roundtrip.rb" and script == "save_restart.rb"): continue
-        if script in ("audio_formats.rb","audio_mp3.rb"):
-            fmt,encoder=("ogg","libvorbis") if script=="audio_formats.rb" else ("mp3","libmp3lame")
+        if script in ("audio_formats.rb","audio_mp3.rb","audio_lifecycle.rb","atlas_stress.rb"):
             audio=game/"Audio/BGM"
-            subprocess.run(["ffmpeg","-hide_banner","-loglevel","error","-y","-i",str(audio/"tone.wav"),"-c:a",encoder,str(audio/("tone."+fmt))],check=True)
+            formats=[("ogg","libvorbis"),("mp3","libmp3lame")]
+            for fmt,encoder in formats:
+                if script=="audio_lifecycle.rb" or (script=="atlas_stress.rb" and fmt=="mp3") or script==("audio_formats.rb" if fmt=="ogg" else "audio_mp3.rb"):
+                    subprocess.run(["ffmpeg","-hide_banner","-loglevel","error","-y","-i",str(audio/"tone.wav"),"-c:a",encoder,str(audio/("tone."+fmt))],check=True)
         config=json.loads((ROOT/"tests/rgss3/mkxp.json").read_text())
         config.update(customScript=script,enableHires=hires)
         (game/"mkxp.json").write_text(json.dumps(config))
         shutil.copy(ROOT/"tests/rgss3"/script,game/script)
         res=base/"test"/result
+        runtime_log=base/"mkxp-stderr.txt"
+        azahar_log=home/".local/share/azahar-emu/log/azahar_log.txt"
+        for stale in (res,runtime_log,azahar_log):
+            stale.unlink(missing_ok=True)
         with (out/(result+".host.log")).open("w") as log:
             proc=subprocess.Popen([str(ARGS.azahar.resolve()),str(ARGS.runtime.resolve())],env=env,stdout=log,stderr=subprocess.STDOUT)
             try:
@@ -81,8 +93,17 @@ with tempfile.TemporaryDirectory(prefix="tls-azahar-") as work:
                     proc.terminate()
                     try:proc.wait(timeout=5)
                     except subprocess.TimeoutExpired:proc.kill();proc.wait()
-        runtime_log=base/"mkxp-stderr.txt"
         if runtime_log.exists():shutil.copy(runtime_log,out/(result+".runtime.log"))
-        azahar_log=home/".local/share/azahar-emu/log/azahar_log.txt"
         if azahar_log.exists():shutil.copy(azahar_log,out/(result+".emulator.log"))
+        if script in ("save_roundtrip.rb","save_restart.rb"):
+            generated=base/"test/tls-generated-save.rvdata2"
+            digest=hashlib.sha256(generated.read_bytes()).hexdigest() if generated.is_file() else None
+            if script=="save_roundtrip.rb":
+                save_hash=digest
+            else:
+                hash_ok=bool(save_hash) and digest==save_hash
+                report=f"TLS_SAVE_HOST_HASH {'PASS' if hash_ok else 'FAIL'} before={save_hash} after={digest}\n"
+                (out/"save-hash.txt").write_text(report)
+                print(report,end="")
+                if not hash_ok:failed=True
 sys.exit(1 if failed else 0)

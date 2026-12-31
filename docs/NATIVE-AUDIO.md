@@ -27,7 +27,7 @@ The RGSS3 synthetic audio probe requires a progressing playback position and
 is expected to fail on the silent baseline. It can't certify actual audio
 output on its own. The pinned baseline itself still has no functional audio backend.
 
-## Candidate patch added (not yet cross-compiled)
+## Initial PCM candidate (historical baseline)
 
 `patches/0002-ndsp-pcm-streaming-draft.patch` introduces a bounded PCM8/PCM16
 WAV reader and an NDSP double/triple-buffered streaming worker, with separate
@@ -36,7 +36,7 @@ The portable reader was tested with host C++14 and UBSan. NDSP thread scheduling
 hardware buffer lifecycle, sample positions, media pause/resume, concurrent
 mixing, failure paths, musical-effect interruption/resumption and suspend
 behavior remain unverified. Vorbis/MP3 are explicitly unsupported in this
-candidate. No claim of audible output is made. There is no new binary.
+candidate. These statements describe the initial candidate only; see the current results below.
 
 To repeat the optional local asset scan after applying the audio candidate:
 
@@ -52,3 +52,28 @@ The scanner emits aggregate counts only. The portable parser now also expands
 unsigned PCM8 into signed PCM16 NDSP buffers and accepts the supplied 6 kHz
 WAV. One malformed RIFF file remains rejected rather than silently reading
 outside declared bounds.
+
+## Combined candidate status (2026-12-31)
+
+The cloud-compiled combined candidate (run 53002348554) has working PCM WAV,
+Vorbis, and MPEG audio position tests in Azahar. Synthetic 440 Hz output was
+captured for Vorbis and MP3. An additional lifecycle probe verified all three
+formats wrap at the four-second fixture boundary and fade to a stopped
+position; 50% and 150% pitch produced a 3:1 position-advance ratio and the
+expected synthetic 220 Hz and 660 Hz captured signals. BGS fade and audio
+restart after exercising one-shot channels passed. This is not proof of
+individual ME/SE audibility, ME interruption/resumption, native SD latency,
+hardware audio timing, or suspend/resume.
+
+For a local capture of synthetic signed 16-bit little-endian stereo PCM
+at 44100 Hz, verify dominant expected tone windows with:
+
+```sh
+python3 tools/check-pcm-capture.py /path/to/synthetic.pcm --expected 220 440 660
+```
+
+The capture checker reads bounded 100 ms windows and checks actual energy
+at expected tones, not just API positions. It distinguishes signal presence
+from certification of smooth playback; no game music or raw capture is
+required in source control. Use the HLE-only generated DSP test fixture in
+the emulator, not on physical hardware.

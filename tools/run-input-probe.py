@@ -2,7 +2,8 @@
 """Drive synthetic input in Azahar on a dedicated X11 test display.
 Use only a disposable display (e.g. xvfb-run); never a shared desktop.
 """
-import argparse,os,time,subprocess,shutil,ctypes as C,json,tempfile
+import argparse,os,time,subprocess,shutil,ctypes as C,json,tempfile,re
+from azahar_test_config import seed_test_config
 from pathlib import Path
 root=Path(__file__).resolve().parents[1]
 parser=argparse.ArgumentParser(description=__doc__)
@@ -14,7 +15,7 @@ parser.add_argument("--v10",action="store_true",help="Load compatibility input a
 args=parser.parse_args()
 out=args.out.resolve(); out.mkdir(parents=True,exist_ok=True)
 temp=tempfile.TemporaryDirectory(prefix="tls-input-")
-home=Path(temp.name); base=home/".local/share/azahar-emu/sdmc/rmxp3ds"
+home=Path(temp.name); seed_test_config(home); base=home/".local/share/azahar-emu/sdmc/rmxp3ds"
 game=base/"game"; test=base/"test"
 game.mkdir(parents=True); test.mkdir()
 config={"rgssVersion":3,"windowTitle":"RGSS3 input probe","customScript":"probe.rb","pathCache":False,"enableHires":False}
@@ -48,14 +49,21 @@ def focus():
  r=W(); par=W(); children=C.POINTER(W)(); n=C.c_uint()
  xlib.XQueryTree(d,xlib.XDefaultRootWindow(d),C.byref(r),C.byref(par),C.byref(children),C.byref(n))
  selected=None
+ fallback=[]; modal=False
  for i in range(n.value):
   name=C.c_char_p()
   if xlib.XFetchName(d,children[i],C.byref(name)):
    title=(name.value or b'').decode(errors='replace'); print('window',title,flush=True)
-   if 'mkxp-z-3ds' in title.lower() and 'Secondary Window' not in title: selected=children[i]
+   if 'update available' in title.lower():modal=True
+   if 'mkxp-z-3ds' in title.lower() and 'Secondary Window' not in title:
+    selected=children[i]
+   elif re.fullmatch(r"Azahar [0-9][0-9.]+",title):
+    fallback.append(children[i])
    xlib.XFree(name)
  if children:xlib.XFree(children)
- if not selected:raise RuntimeError('window not found')
+ if modal:raise RuntimeError('Azahar update dialog in isolated test profile')
+ if not selected and len(fallback)==1:selected=fallback[0]
+ if not selected:raise RuntimeError('Azahar game window not found')
  xlib.XRaiseWindow(d,selected);xlib.XSetInputFocus(d,selected,1,0);xlib.XFlush(d)
 def key(k,on):
  code=xlib.XKeysymToKeycode(d,xlib.XStringToKeysym(k.encode()))

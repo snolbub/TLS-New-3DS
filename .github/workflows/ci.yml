@@ -50,5 +50,6 @@ jobs:
             build/*.log
             build/binary-sha256.txt
             build/input-v10/
+            build/save-restart/
           if-no-files-found: ignore
           retention-days: 14

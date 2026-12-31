@@ -826,3 +826,45 @@ triggered dedicated workflow 53047611546. The prior ELF/3DSX artifact
 download succeeded and packaging is still running as of this log.
 Do not cancel or duplicate it; next inspect its result and compare
 actual installed CIA PCM versus the old CIA in a fresh local profile.
+
+
+## Private complete archive recovery and installed CIA game test
+
+Device workflow 53047611546 completed successfully; downloadable
+artifact 18364875087 ZIP SHA256
+8837f6ba10b39a1e2b783e915455ee64afebd5c7d06eeba6827fa76e8bb9b492.
+Exact CIA SHA256 afc4bdbf075d0287e129dfd8b78382d2dd3c9b34ad4188b686a97febfc0ceaf6;
+installed NCCH SHA256 bd124fcc6f58c44daf498537748462e579c245a202e446241841592bb431a408.
+The original previously supplied archive was recovered privately and its
+ZIP CRC checked. Read-only RGSS3 index audit found 5512 entries
+(4520 graphics, 992 data). Across 977 map records and 157 used tilesets,
+all 1338 nonempty tile references and all parallax references now resolve
+against the combined supplied asset inventory. This supersedes the
+previous missing-tileset/parallax blocker, not an exhaustive asset audit.
+
+Fresh local Azahar 2127.1.1 installed exact CIA; original title and menu
+visible by approximately 70 seconds. Injected Down, Up, confirm and
+additional confirm presses. New Game entered Scene_Map and reported a
+17x13 map with five populated tileset slots, including two loaded from
+the archive rather than loose files. Screenshot at 100 and 150 seconds
+showed black gameplay surface despite continuing map updates; FAIL
+visual game regression. All five slot bitmaps reported allocated expected
+dimensions; that is not proof of correct drawing. Several overlay lookups
+unresolved; distinguish optional overlays from required resources.
+Observed internal scene update rate approximately 43.7–50/s after
+startup on emulator, Graphics.update average 2.0–2.5 ms; not physical
+hardware FPS. Emulator host audio sink unavailable for this game run;
+title and map BGM requests logged but no signal measured. No real-game
+save/load or full playthrough verified. No original files, saves, game
+screenshots, or source music added to repository.
+
+Private full package assembled and CRC checked; 1340929764 bytes,
+exceeds file delivery limit. Separate 477165052-byte SD/CIA package
+excludes large intact archive, which the user can add from their own
+previously supplied copy. No existing saves or synthetic DSP fixture
+included. Next investigate black gameplay surface: compare scene
+brightness/transition state, viewport compositing and native display
+present path on exact installed CIA with generic synthetic map
+reproduction; distinguish zero frame presentation from missing tiles.
+Repeat with audio sink, then test gameplay save restart and physical
+hardware. Not release-ready.

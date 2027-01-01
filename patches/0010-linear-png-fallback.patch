@@ -1,0 +1,158 @@
+diff --git a/src/display/bitmap.cpp b/src/display/bitmap.cpp
+index feeb981..2af8ac3 100644
+--- a/src/display/bitmap.cpp
++++ b/src/display/bitmap.cpp
+@@ -27,6 +27,15 @@
+ #include <SDL_rect.h>
+ #include <SDL_surface.h>
+ 
++#ifdef __3DS__
++#include <3ds.h>
++#include <png.h>
++#ifndef PNG_SIMPLIFIED_READ_SUPPORTED
++#error "PNG simplified read API required by experimental linear decode fallback"
++#endif
++#include <cstdio>
++#endif
++
+ #include <pixman.h>
+ 
+ #ifdef __3DS__
+@@ -512,14 +521,73 @@ struct BitmapOpenHandler : FileSystem::OpenHandler
+     gif_animation *gif;
+     unsigned char *gif_data;
+     size_t gif_data_size;
+-    
+-    
++
++#if defined(__3DS__) && defined(PNG_SIMPLIFIED_READ_SUPPORTED)
++    bool tryLinearPng = false;
++    void *linearPixels = nullptr;
++    int linearWidth = 0, linearHeight = 0;
++
++    ~BitmapOpenHandler()
++    {
++        if (linearPixels) linearFree(linearPixels);
++    }
++
++    // Read the original PNG into temporary linear memory only after SDL
++    // reports ordinary heap exhaustion. No color/alpha reduction, no
++    // substitute pixels, no changes to source files. Bound both buffers.
++    bool readLinearPng(SDL_RWops &ops)
++    {
++        struct Hold {
++            void *p = nullptr;
++            ~Hold() { if (p) linearFree(p); }
++        } compressed, pixels;
++        if (!IMG_isPNG(&ops)) { SDL_RWclose(&ops); return false; }
++        const Sint64 length = SDL_RWsize(&ops);
++        if (length <= 0 || length > 8 * 1024 * 1024 ||
++            SDL_RWseek(&ops, 0, RW_SEEK_SET) < 0) {
++            SDL_RWclose(&ops);
++            return false;
++        }
++        compressed.p = linearAlloc(static_cast<size_t>(length));
++        const bool read = compressed.p &&
++            SDL_RWread(&ops, compressed.p, 1, static_cast<size_t>(length)) == static_cast<size_t>(length);
++        SDL_RWclose(&ops);
++        if (!read) return false;
++
++        png_image image = {};
++        image.version = PNG_IMAGE_VERSION;
++        bool ok = png_image_begin_read_from_memory(&image, compressed.p, static_cast<size_t>(length)) != 0;
++        if (ok) {
++            // Regular GPU textures only. Mega surfaces keep the original
++            // SDL path; bounding dimensions also prevents size overflow.
++            const unsigned maxSize = std::min(1024u, static_cast<unsigned>(glState.caps.maxTexSize));
++            ok = image.width > 0 && image.height > 0 && image.width <= maxSize && image.height <= maxSize;
++        }
++        if (ok) {
++            image.format = PNG_FORMAT_RGBA;
++            pixels.p = linearAlloc(PNG_IMAGE_SIZE(image));
++            ok = pixels.p && png_image_finish_read(&image, nullptr, pixels.p, 0, nullptr) != 0;
++        }
++        if (ok) {
++            linearWidth = static_cast<int>(image.width);
++            linearHeight = static_cast<int>(image.height);
++            linearPixels = pixels.p;
++            pixels.p = nullptr;
++        }
++        png_image_free(&image);
++        return ok;
++    }
++#endif
++
+     BitmapOpenHandler()
+     : surface(0), gif(0), gif_data(0), gif_data_size(0)
+     {}
+     
+     bool tryRead(SDL_RWops &ops, const char *ext)
+     {
++#if defined(__3DS__) && defined(PNG_SIMPLIFIED_READ_SUPPORTED)
++        if (tryLinearPng) return readLinearPng(ops);
++#endif
+         if (IMG_isGIF(&ops)) {
+             // Use libnsgif to initialise the gif data
+             gif = new gif_animation;
+@@ -592,12 +660,40 @@ Bitmap::Bitmap(const char *filename)
+     BitmapOpenHandler handler;
+     try {
+         shState->fileSystem().openRead(handler, filename);
++
++#if defined(__3DS__) && defined(PNG_SIMPLIFIED_READ_SUPPORTED)
++        // Convert once here to catch allocation failure rather than allowing
++        // initFromSurface to dereference a null converted surface.
++        if (handler.surface && handler.surface->format->format != SDL_PIXELFORMAT_ABGR8888) {
++            SDL_Surface *converted = SDL_ConvertSurfaceFormat(handler.surface, SDL_PIXELFORMAT_ABGR8888, 0);
++            if (!converted) handler.error = SDL_GetError();
++            SDL_FreeSurface(handler.surface);
++            handler.surface = converted;
++        }
++        if (!handler.gif && !handler.surface &&
++            (std::strstr(handler.error.empty() ? SDL_GetError() : handler.error.c_str(), "Out of memory") ||
++             std::strstr(handler.error.empty() ? SDL_GetError() : handler.error.c_str(), "out of memory"))) {
++            const std::string original = handler.error.empty() ? SDL_GetError() : handler.error;
++            handler.tryLinearPng = true;
++            shState->fileSystem().openRead(handler, filename);
++            if (handler.linearPixels) {
++                handler.error.clear();
++                fprintf(stderr, "RGSS3 PNG: linear fallback decoded %dx%d\n", handler.linearWidth, handler.linearHeight);
++            } else {
++                handler.error = original;
++            }
++        }
++#endif
+         
+         if (!handler.error.empty()) {
+             // Not loaded with SDL, but I want it to be caught with the same exception type
+             throw Exception(Exception::SDLError, "Error loading image '%s': %s", filename, handler.error.c_str());
+         }
+-        else if (!handler.gif && !handler.surface) {
++        else if (!handler.gif && !handler.surface
++#if defined(__3DS__) && defined(PNG_SIMPLIFIED_READ_SUPPORTED)
++                 && !handler.linearPixels
++#endif
++                 ) {
+             throw Exception(Exception::SDLError, "Error loading image '%s': %s",
+                             filename, SDL_GetError());
+         }
+@@ -716,6 +812,19 @@ Bitmap::Bitmap(const char *filename)
+         return;
+     }
+ 
++#if defined(__3DS__) && defined(PNG_SIMPLIFIED_READ_SUPPORTED)
++    if (handler.linearPixels) {
++        // 3DS never creates high-resolution twins. Match the regular
++        // RGBA upload, and release the temporary buffer on every exit.
++        TEXFBO tex = shState->texPool().request(handler.linearWidth, handler.linearHeight);
++        p = new BitmapPrivate(this);
++        p->gl = tex;
++        TEX::bind(p->gl.tex);
++        TEX::uploadImage(p->gl.width, p->gl.height, handler.linearPixels, GL_RGBA);
++        p->addTaintedArea(rect());
++        return;
++    }
++#endif
+     SDL_Surface *imgSurf = handler.surface;
+ 
+     initFromSurface(imgSurf, hiresBitmap, hiresBitmap && hiresBitmap->isMega());

@@ -15,6 +15,8 @@ begin
       b=Bitmap.new("Graphics/fixture.png")
       pixel=b.get_pixel(5,5)
       ok=b.width==384 && b.height==960 && pixel.red==220 && pixel.green==20 && pixel.blue==20 && pixel.alpha==255
+      alpha_pixel=b.get_pixel(7,5)
+      ok &&= alpha_pixel.red==17 && alpha_pixel.green==123 && alpha_pixel.blue==201 && alpha_pixel.alpha==96
       # Verify the highest-pressure readback also sees a changed coordinate,
       # without modifying the source file or allocating a full CPU surface.
       if target==52

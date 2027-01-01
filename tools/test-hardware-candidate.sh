@@ -27,6 +27,8 @@ if [[ "${TLS_GATE_ORDINARY_HEAP:-0}" == 1 ]]; then
   xvfb-run -a -s "-screen 0 1280x900x24" python3 "$root/tools/run-local-probe.py" \
     --azahar /opt/tools/azahar/AppRun --runtime "$cia" --out "$out/ordinary-heap" \
     --only heap_image_pressure.rb --install-test-cia --games-folder --hle-dsp-fixture --require-native --timeout 180
+  # A passing pixel test without exercising the new decoder is insufficient.
+  grep -Eq "RGSS3 PNG: linear decoder ok \(384x960, peak work=[1-9][0-9]*, retained work=0\)" "$out/ordinary-heap/image-heap.txt.runtime.log"
 fi
 for profile in hold tap; do
   xvfb-run -a -s "-screen 0 1280x900x24" bash -c '

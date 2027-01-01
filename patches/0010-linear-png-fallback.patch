@@ -15,7 +15,7 @@ index ff8c428..a4753b6 100644
  	memset(pixels, 0, (size_t)w * (size_t)h * bpp);
  	auto it = st.framebuffers.find(st.framebuffer);
 diff --git a/src/display/bitmap.cpp b/src/display/bitmap.cpp
-index feeb981..b1f3f8b 100644
+index feeb981..14354df 100644
 --- a/src/display/bitmap.cpp
 +++ b/src/display/bitmap.cpp
 @@ -27,6 +27,15 @@
@@ -25,8 +25,8 @@ index feeb981..b1f3f8b 100644
 +#ifdef __3DS__
 +#include <3ds.h>
 +#include <png.h>
-+#ifndef PNG_SIMPLIFIED_READ_SUPPORTED
-+#error "PNG simplified read API required by experimental linear decode fallback"
++#ifndef PNG_USER_MEM_SUPPORTED
++#error "PNG custom allocation API required by experimental linear decode fallback"
 +#endif
 +#include <cstdio>
 +#endif
@@ -34,14 +34,14 @@ index feeb981..b1f3f8b 100644
  #include <pixman.h>
  
  #ifdef __3DS__
-@@ -512,14 +521,73 @@ struct BitmapOpenHandler : FileSystem::OpenHandler
+@@ -512,14 +521,144 @@ struct BitmapOpenHandler : FileSystem::OpenHandler
      gif_animation *gif;
      unsigned char *gif_data;
      size_t gif_data_size;
 -    
 -    
 +
-+#if defined(__3DS__) && defined(PNG_SIMPLIFIED_READ_SUPPORTED)
++#if defined(__3DS__) && defined(PNG_USER_MEM_SUPPORTED)
 +    bool tryLinearPng = false;
 +    void *linearPixels = nullptr;
 +    int linearWidth = 0, linearHeight = 0;
@@ -51,49 +51,120 @@ index feeb981..b1f3f8b 100644
 +        if (linearPixels) linearFree(linearPixels);
 +    }
 +
-+    // Read the original PNG into temporary linear memory only after SDL
-+    // reports ordinary heap exhaustion. No color/alpha reduction, no
-+    // substitute pixels, no changes to source files. Bound both buffers.
++    // Keep both decoded pixels and libpng's working allocations out of the
++    // ordinary Ruby heap. Stream the original file; bound dimensions, input
++    // size and working memory. No substitute images or color reduction.
++    struct LinearPng {
++        SDL_RWops *ops = nullptr;
++        png_structp png = nullptr;
++        png_infop info = nullptr;
++        void *pixels = nullptr;
++        size_t remaining = 0, working = 0, peak = 0;
++        unsigned width = 0, height = 0;
++        char error[160] = {};
++    };
++    static constexpr size_t pngWorkBudget = 8 * 1024 * 1024;
++    static constexpr size_t pngBlockHeader = 128;
++
++    static png_voidp pngLinearAlloc(png_structp p, png_alloc_size_t size)
++    {
++        auto *ctx = static_cast<LinearPng *>(png_get_mem_ptr(p));
++        if (!ctx || !size || size > pngWorkBudget - pngBlockHeader ||
++            ctx->working > pngWorkBudget - pngBlockHeader - size) return nullptr;
++        const size_t total = static_cast<size_t>(size) + pngBlockHeader;
++        auto *block = static_cast<unsigned char *>(linearAlloc(total));
++        if (!block) return nullptr;
++        memcpy(block, &total, sizeof(total));
++        ctx->working += total;
++        ctx->peak = std::max(ctx->peak, ctx->working);
++        return block + pngBlockHeader;
++    }
++    static void pngLinearFree(png_structp p, png_voidp ptr)
++    {
++        if (!ptr) return;
++        auto *ctx = static_cast<LinearPng *>(png_get_mem_ptr(p));
++        auto *block = static_cast<unsigned char *>(ptr) - pngBlockHeader;
++        size_t total = 0;
++        memcpy(&total, block, sizeof(total));
++        if (ctx) ctx->working -= total;
++        linearFree(block);
++    }
++    static void pngReadLinear(png_structp p, png_bytep data, png_size_t length)
++    {
++        auto *ctx = static_cast<LinearPng *>(png_get_io_ptr(p));
++        if (!ctx || length > ctx->remaining || SDL_RWread(ctx->ops, data, 1, length) != length)
++            png_error(p, "Truncated PNG input");
++        ctx->remaining -= length;
++    }
++    static void pngLinearError(png_structp p, png_const_charp message)
++    {
++        auto *ctx = static_cast<LinearPng *>(png_get_error_ptr(p));
++        if (ctx) snprintf(ctx->error, sizeof(ctx->error), "%s", message);
++        png_longjmp(p, 1);
++    }
++    // setjmp lives in a separate function; mutable cleanup state lives in
++    // the caller's context, not in automatic variables changed after setjmp.
++    static bool decodeLinearPng(LinearPng *ctx)
++    {
++        if (setjmp(png_jmpbuf(ctx->png))) return false;
++        ctx->info = png_create_info_struct(ctx->png);
++        if (!ctx->info) return false;
++        png_set_read_fn(ctx->png, ctx, pngReadLinear);
++        const unsigned maxSize = std::min(1024u, static_cast<unsigned>(glState.caps.maxTexSize));
++        png_set_user_limits(ctx->png, maxSize, maxSize);
++        png_read_info(ctx->png, ctx->info);
++        ctx->width = png_get_image_width(ctx->png, ctx->info);
++        ctx->height = png_get_image_height(ctx->png, ctx->info);
++        if (!ctx->width || !ctx->height || ctx->width > maxSize || ctx->height > maxSize) return false;
++        const int type = png_get_color_type(ctx->png, ctx->info);
++        const int depth = png_get_bit_depth(ctx->png, ctx->info);
++        const bool transparency = png_get_valid(ctx->png, ctx->info, PNG_INFO_tRNS) != 0;
++        if (depth == 16) png_set_strip_16(ctx->png);
++        if (type == PNG_COLOR_TYPE_PALETTE) png_set_palette_to_rgb(ctx->png);
++        if (type == PNG_COLOR_TYPE_GRAY && depth < 8) png_set_expand_gray_1_2_4_to_8(ctx->png);
++        if (transparency) png_set_tRNS_to_alpha(ctx->png);
++        if (type == PNG_COLOR_TYPE_GRAY || type == PNG_COLOR_TYPE_GRAY_ALPHA) png_set_gray_to_rgb(ctx->png);
++        if (!(type & PNG_COLOR_MASK_ALPHA) && !transparency) png_set_filler(ctx->png, 0xff, PNG_FILLER_AFTER);
++        const int passes = png_set_interlace_handling(ctx->png);
++        png_read_update_info(ctx->png, ctx->info);
++        const size_t stride = static_cast<size_t>(ctx->width) * 4;
++        if (png_get_rowbytes(ctx->png, ctx->info) != stride) return false;
++        ctx->pixels = linearAlloc(stride * ctx->height);
++        if (!ctx->pixels) { snprintf(ctx->error, sizeof(ctx->error), "Linear pixel allocation failed"); return false; }
++        memset(ctx->pixels, 0, stride * ctx->height);
++        auto *pixels = static_cast<png_bytep>(ctx->pixels);
++        for (int pass = 0; pass < passes; ++pass)
++            for (unsigned y = 0; y < ctx->height; ++y)
++                png_read_row(ctx->png, pixels + y * stride, nullptr);
++        png_read_end(ctx->png, nullptr);
++        return true;
++    }
 +    bool readLinearPng(SDL_RWops &ops)
 +    {
-+        struct Hold {
-+            void *p = nullptr;
-+            ~Hold() { if (p) linearFree(p); }
-+        } compressed, pixels;
 +        if (!IMG_isPNG(&ops)) { SDL_RWclose(&ops); return false; }
 +        const Sint64 length = SDL_RWsize(&ops);
-+        if (length <= 0 || length > 8 * 1024 * 1024 ||
-+            SDL_RWseek(&ops, 0, RW_SEEK_SET) < 0) {
++        if (length <= 0 || length > 8 * 1024 * 1024 || SDL_RWseek(&ops, 0, RW_SEEK_SET) < 0) {
 +            SDL_RWclose(&ops);
 +            return false;
 +        }
-+        compressed.p = linearAlloc(static_cast<size_t>(length));
-+        const bool read = compressed.p &&
-+            SDL_RWread(&ops, compressed.p, 1, static_cast<size_t>(length)) == static_cast<size_t>(length);
++        LinearPng ctx;
++        ctx.ops = &ops;
++        ctx.remaining = static_cast<size_t>(length);
++        ctx.png = png_create_read_struct_2(PNG_LIBPNG_VER_STRING, &ctx, pngLinearError, nullptr,
++                                           &ctx, pngLinearAlloc, pngLinearFree);
++        const bool ok = ctx.png && decodeLinearPng(&ctx);
++        if (ctx.png) png_destroy_read_struct(&ctx.png, &ctx.info, nullptr);
 +        SDL_RWclose(&ops);
-+        if (!read) return false;
-+
-+        png_image image = {};
-+        image.version = PNG_IMAGE_VERSION;
-+        bool ok = png_image_begin_read_from_memory(&image, compressed.p, static_cast<size_t>(length)) != 0;
++        fprintf(stderr, "RGSS3 PNG: linear decoder %s (%ux%u, peak work=%zu, retained work=%zu%s%s)\n",
++                ok ? "ok" : "failed", ctx.width, ctx.height, ctx.peak, ctx.working,
++                ctx.error[0] ? ": " : "", ctx.error);
 +        if (ok) {
-+            // Regular GPU textures only. Mega surfaces keep the original
-+            // SDL path; bounding dimensions also prevents size overflow.
-+            const unsigned maxSize = std::min(1024u, static_cast<unsigned>(glState.caps.maxTexSize));
-+            ok = image.width > 0 && image.height > 0 && image.width <= maxSize && image.height <= maxSize;
++            linearWidth = static_cast<int>(ctx.width);
++            linearHeight = static_cast<int>(ctx.height);
++            linearPixels = ctx.pixels;
++        } else if (ctx.pixels) {
++            linearFree(ctx.pixels);
 +        }
-+        if (ok) {
-+            image.format = PNG_FORMAT_RGBA;
-+            pixels.p = linearAlloc(PNG_IMAGE_SIZE(image));
-+            ok = pixels.p && png_image_finish_read(&image, nullptr, pixels.p, 0, nullptr) != 0;
-+        }
-+        if (ok) {
-+            linearWidth = static_cast<int>(image.width);
-+            linearHeight = static_cast<int>(image.height);
-+            linearPixels = pixels.p;
-+            pixels.p = nullptr;
-+        }
-+        png_image_free(&image);
 +        return ok;
 +    }
 +#endif
@@ -104,18 +175,18 @@ index feeb981..b1f3f8b 100644
      
      bool tryRead(SDL_RWops &ops, const char *ext)
      {
-+#if defined(__3DS__) && defined(PNG_SIMPLIFIED_READ_SUPPORTED)
++#if defined(__3DS__) && defined(PNG_USER_MEM_SUPPORTED)
 +        if (tryLinearPng) return readLinearPng(ops);
 +#endif
          if (IMG_isGIF(&ops)) {
              // Use libnsgif to initialise the gif data
              gif = new gif_animation;
-@@ -592,12 +660,40 @@ Bitmap::Bitmap(const char *filename)
+@@ -592,12 +731,41 @@ Bitmap::Bitmap(const char *filename)
      BitmapOpenHandler handler;
      try {
          shState->fileSystem().openRead(handler, filename);
 +
-+#if defined(__3DS__) && defined(PNG_SIMPLIFIED_READ_SUPPORTED)
++#if defined(__3DS__) && defined(PNG_USER_MEM_SUPPORTED)
 +        // Convert once here to catch allocation failure rather than allowing
 +        // initFromSurface to dereference a null converted surface.
 +        if (handler.surface && handler.surface->format->format != SDL_PIXELFORMAT_ABGR8888) {
@@ -128,6 +199,7 @@ index feeb981..b1f3f8b 100644
 +            (std::strstr(handler.error.empty() ? SDL_GetError() : handler.error.c_str(), "Out of memory") ||
 +             std::strstr(handler.error.empty() ? SDL_GetError() : handler.error.c_str(), "out of memory"))) {
 +            const std::string original = handler.error.empty() ? SDL_GetError() : handler.error;
++            fprintf(stderr, "RGSS3 PNG: attempting fallback after SDL allocation failure\n");
 +            handler.tryLinearPng = true;
 +            shState->fileSystem().openRead(handler, filename);
 +            if (handler.linearPixels) {
@@ -145,18 +217,18 @@ index feeb981..b1f3f8b 100644
          }
 -        else if (!handler.gif && !handler.surface) {
 +        else if (!handler.gif && !handler.surface
-+#if defined(__3DS__) && defined(PNG_SIMPLIFIED_READ_SUPPORTED)
++#if defined(__3DS__) && defined(PNG_USER_MEM_SUPPORTED)
 +                 && !handler.linearPixels
 +#endif
 +                 ) {
              throw Exception(Exception::SDLError, "Error loading image '%s': %s",
                              filename, SDL_GetError());
          }
-@@ -716,6 +812,19 @@ Bitmap::Bitmap(const char *filename)
+@@ -716,6 +884,19 @@ Bitmap::Bitmap(const char *filename)
          return;
      }
  
-+#if defined(__3DS__) && defined(PNG_SIMPLIFIED_READ_SUPPORTED)
++#if defined(__3DS__) && defined(PNG_USER_MEM_SUPPORTED)
 +    if (handler.linearPixels) {
 +        // 3DS never creates high-resolution twins. Match the regular
 +        // RGBA upload, and release the temporary buffer on every exit.
@@ -172,7 +244,7 @@ index feeb981..b1f3f8b 100644
      SDL_Surface *imgSurf = handler.surface;
  
      initFromSurface(imgSurf, hiresBitmap, hiresBitmap && hiresBitmap->isMega());
-@@ -2600,6 +2709,14 @@ void Bitmap::createSurface() const
+@@ -2600,6 +2781,14 @@ void Bitmap::createSurface() const
      if (p->surface)
          return;
      p->allocSurface();
@@ -187,7 +259,7 @@ index feeb981..b1f3f8b 100644
      
      p->bindFBO();
      
-@@ -2669,8 +2786,18 @@ Color Bitmap::getPixel(int x, int y) const
+@@ -2669,8 +2858,18 @@ Color Bitmap::getPixel(int x, int y) const
          surf = p->surface;
      else
      {

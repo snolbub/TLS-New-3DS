@@ -15,6 +15,7 @@ parser.add_argument("--display",required=True,help="Dedicated X11 test display (
 parser.add_argument("--install-test-cia",action="store_true",help="Install the validated CI-only test CIA into its disposable profile")
 parser.add_argument("--games-folder",action="store_true",help="Test a named game directory under rmxp3ds/games")
 parser.add_argument("--v10",action="store_true",help="Load compatibility input adapters")
+parser.add_argument("--short-taps",action="store_true",help="Require one direction event per short tap")
 args=parser.parse_args()
 if args.install_test_cia and args.runtime.suffix.lower()!=".cia":
     parser.error("--install-test-cia requires a CIA")
@@ -86,7 +87,7 @@ try:
  p=subprocess.Popen([str(args.azahar.resolve()),str(runtime)],env=env,stdout=(out/'emulator.stdout').open('w'),stderr=subprocess.STDOUT)
  wait_frame(4,90);focus()
  for k in ['g','t','f','h','Down','Up','Left','Right','a','s','q','w']:
-  start=frame(); hold=42 if k in ('g','Down') else 22
+  start=frame(); hold=6 if args.short_taps else (42 if k in ('g','Down') else 22)
   key(k,True);wait_frame(start+hold);key(k,False);wait_frame(start+hold+8)
  print('finished injections',frame(),flush=True)
  wait_frame(448)
@@ -102,4 +103,4 @@ finally:
  for path in (base/'mkxp-stderr.txt',home/'.local/share/azahar-emu/log/azahar_log.txt'):
   if path.exists():shutil.copy(path,out/path.name)
  temp.cleanup()
-subprocess.run(['python3',str(root/'tools/check-input-probe.py'),str(out/'input-events.txt'),'--require-down-repeat'],check=True)
+subprocess.run(['python3',str(root/'tools/check-input-probe.py'),str(out/'input-events.txt'),('--require-single-taps' if args.short_taps else '--require-down-repeat')],check=True)

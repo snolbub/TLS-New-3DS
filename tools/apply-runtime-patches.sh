@@ -44,4 +44,10 @@ case "${2:-both}" in
     git -C "$runtime" apply "$memory"
     ;;
 esac
+if [[ "${TLS_ADAPTIVE_LINEAR_HEAP:-0}" == 1 ]]; then
+  [[ "${2:-both}" == both-mp3 ]] || { echo "Adaptive heap experiment requires both-mp3" >&2; exit 2; }
+  heap="$ROOT/patches/0009-adaptive-linear-heap.patch"
+  git -C "$runtime" apply --check "$heap"
+  git -C "$runtime" apply "$heap"
+fi
 echo "Experimental source applied; build and test before distributing."

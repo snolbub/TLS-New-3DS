@@ -9,7 +9,7 @@ import sys
 EXPECTED = ["DOWN", "UP", "LEFT", "RIGHT"] * 2 + ["C", "B", "L", "R"]
 DIR4 = {"DOWN": "2", "UP": "8", "LEFT": "4", "RIGHT": "6"}
 
-def evaluate(text, require_down_repeat=False):
+def evaluate(text, require_down_repeat=False, require_single_taps=False):
     errors = []
     if "COMPLETE" not in text.splitlines():
         errors.append("probe did not complete")
@@ -18,6 +18,7 @@ def evaluate(text, require_down_repeat=False):
     triggers, presses, repeats = [], [], Counter()
     released = True
     down_holds, down_repeats = [], 0
+    direction_repeats = Counter()
     for line in text.splitlines():
         m = re.fullmatch(r"(\d+) press=([^ ]*) trigger=([^ ]*) repeat=([^ ]*) dir4=(\d+)", line)
         if not m:
@@ -27,6 +28,8 @@ def evaluate(text, require_down_repeat=False):
             triggers.append(trigger)
         if repeat:
             repeats[repeat] += 1
+            for key in repeat.split(","):
+                if key in DIR4: direction_repeats[key] += 1
             if repeat == "DOWN":
                 down_repeats += 1
         if press and released:
@@ -43,6 +46,8 @@ def evaluate(text, require_down_repeat=False):
         errors.append(f"trigger sequence {triggers!r}, expected {EXPECTED!r}")
     if require_down_repeat and (len(down_holds) != 2 or min(down_holds) < 2):
         errors.append("two long DOWN holds did not each produce a held repeat")
+    if require_single_taps and any(direction_repeats[k] != EXPECTED.count(k) for k in DIR4):
+        errors.append(f"short taps must produce one repeat event per press: {dict(direction_repeats)!r}")
     if presses != EXPECTED or not released:
         errors.append(f"press/release sequence {presses!r}; released={released}")
     print(f"Triggers {len(triggers)}/{len(EXPECTED)}; repeat counts {dict(repeats)}")
@@ -55,6 +60,8 @@ def evaluate(text, require_down_repeat=False):
 if __name__ == "__main__":
     p=argparse.ArgumentParser(description=__doc__)
     p.add_argument("events",type=Path)
-    p.add_argument("--require-down-repeat", action="store_true")
+    g = p.add_mutually_exclusive_group()
+    g.add_argument("--require-down-repeat", action="store_true")
+    g.add_argument("--require-single-taps", action="store_true")
     args=p.parse_args()
-    sys.exit(0 if evaluate(args.events.read_text(), args.require_down_repeat) else 1)
+    sys.exit(0 if evaluate(args.events.read_text(), args.require_down_repeat, args.require_single_taps) else 1)

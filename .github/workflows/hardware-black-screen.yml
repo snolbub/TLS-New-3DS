@@ -1,0 +1,114 @@
+name: Hardware blackout repair - gated device candidate
+on:
+  push:
+    branches: [development/hardware-black-screen-fix]
+    paths-ignore: ['docs/**']
+  workflow_dispatch:
+permissions:
+  contents: read
+  actions: read
+concurrency:
+  group: tls-hardware-black-screen
+  cancel-in-progress: false
+jobs:
+  cache_only:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 35
+    outputs:
+      gate: ${{ steps.gate.outcome }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          submodules: recursive
+          persist-credentials: false
+      - run: python3 tools/validate.py
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
+        with:
+          github-token: ${{ secrets.GITHUB_TOKEN }}
+          run-id: 53055521336
+          name: experimental-runtime-both-mp3-095499d49f7b0110564d7cffc28cc1f95c99fadf
+          path: build/prior
+      - name: Verify already compiled cache-budget runtime
+        run: |
+          mkdir -p build/verified
+          cp build/prior/upstream/rmxp3ds/runtime/build-3ds/mkxp/mkxp-z.{elf,3dsx} build/verified/
+          cd build/verified
+          printf '%s\n' 'c89c7369c4acebec8c78e0ad41c723425c73e5a47e9025f017516b920ae2222f  mkxp-z.elf' '3e02510f4d4bb87d2b8522b278fdb5c4ee106943019c48b48660316c977be31f  mkxp-z.3dsx' | sha256sum -c
+      - run: |
+          bash tools/bootstrap-upstream.sh
+          docker build --tag tls-rmxp3ds:baseline upstream/rmxp3ds/.devcontainer
+      - name: Exact CIA pressure, transition, input and save gates
+        id: gate
+        run: |
+          set -o pipefail
+          docker run --rm --user "$(id -u):$(id -g)" -e HOME=/tmp -e GITHUB_SHA="$GITHUB_SHA" \
+            -v "$PWD:/workspaces/tls" -w /workspaces/tls tls-rmxp3ds:baseline \
+            bash tools/test-hardware-candidate.sh build/verified/mkxp-z.elf build/cache-candidate 095499d49f7b0110564d7cffc28cc1f95c99fadf \
+            2>&1 | tee build/cache-candidate.log
+      - if: steps.gate.outcome == 'success'
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: New3DS-HARDWARE-CANDIDATE-CACHE-${{ github.sha }}
+          path: |
+            build/cache-candidate/RGSS3-New3DS-DEVICE-TEST.cia
+            build/cache-candidate/SHA256SUMS.txt
+            build/cache-candidate/README.md
+            build/cache-candidate/SOURCE-COMMIT.txt
+            build/cache-candidate/SD-compat/
+          if-no-files-found: error
+          retention-days: 14
+      - if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: cache-candidate-evidence-${{ github.sha }}
+          path: |
+            build/cache-candidate.log
+            build/cache-candidate/pressure-*/
+            build/cache-candidate/regression/
+            build/cache-candidate/input-*/
+          if-no-files-found: ignore
+  adaptive:
+    needs: cache_only
+    if: ${{ always() && needs.cache_only.result == 'failure' && needs.cache_only.outputs.gate == 'failure' }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 65
+    env:
+      TLS_EXPERIMENTAL_RUNTIME: both-mp3
+      TLS_ADAPTIVE_LINEAR_HEAP: '1'
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          submodules: recursive
+          persist-credentials: false
+      - run: sudo apt-get update && sudo apt-get install -y ffmpeg libvorbis-dev libmpg123-dev pkg-config
+      - run: bash tools/build-and-test.sh
+      - name: Explicit profile and pressure gates with conservative adaptive heap
+        id: gate
+        run: |
+          set -o pipefail
+          docker run --rm --user "$(id -u):$(id -g)" -e HOME=/tmp -e GITHUB_SHA="$GITHUB_SHA" \
+            -v "$PWD:/workspaces/tls" -w /workspaces/tls tls-rmxp3ds:baseline \
+            bash tools/test-hardware-candidate.sh upstream/rmxp3ds/runtime/build-3ds/mkxp/mkxp-z.elf build/adaptive-candidate "$GITHUB_SHA" \
+            2>&1 | tee build/adaptive-candidate.log
+      - if: steps.gate.outcome == 'success'
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: New3DS-HARDWARE-CANDIDATE-ADAPTIVE-${{ github.sha }}
+          path: |
+            build/adaptive-candidate/RGSS3-New3DS-DEVICE-TEST.cia
+            build/adaptive-candidate/SHA256SUMS.txt
+            build/adaptive-candidate/README.md
+            build/adaptive-candidate/SOURCE-COMMIT.txt
+            build/adaptive-candidate/SD-compat/
+          if-no-files-found: error
+          retention-days: 14
+      - if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: adaptive-candidate-evidence-${{ github.sha }}
+          path: |
+            build/*.log
+            build/adaptive-candidate/pressure-*/
+            build/adaptive-candidate/regression/
+            build/adaptive-candidate/input-*/
+          if-no-files-found: ignore

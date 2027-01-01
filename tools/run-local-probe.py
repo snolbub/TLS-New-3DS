@@ -32,8 +32,8 @@ P.add_argument("--only", action="append", choices=["probe.rb","diagnostic.rb","a
 P.add_argument("--hle-dsp-fixture", action="store_true", help="Use generated non-executable DSP1 test container in isolated Azahar HLE SD only")
 ARGS = P.parse_args()
 selected=set(ARGS.only or [])
-if ARGS.transition_scaled and selected!={"map_transition.rb"}:
-    P.error("--transition-scaled requires --only map_transition.rb")
+if ARGS.transition_scaled and selected not in ({"map_transition.rb"},{"vram_pressure.rb"}):
+    P.error("--transition-scaled requires only map_transition.rb or vram_pressure.rb")
 if ARGS.install_test_cia and (not selected or ARGS.runtime.suffix.lower()!=".cia"):
     P.error("--install-test-cia requires a CIA and explicit --only probes")
 if not 0.8<=ARGS.text_font_scale<=1.5:
@@ -101,7 +101,7 @@ with tempfile.TemporaryDirectory(prefix="tls-azahar-") as work:
         executed.add(script)
         config=json.loads((ROOT/"tests/rgss3/mkxp.json").read_text())
         config.update(customScript=script,enableHires=hires)
-        if script=="map_transition.rb" and ARGS.transition_scaled:
+        if script in ("map_transition.rb","vram_pressure.rb") and ARGS.transition_scaled:
             profile=json.loads((ROOT/"compat/v10/mkxp.json").read_text())
             for key in ("enableHires","framebufferScalingFactor","frameSkip","smoothScaling","smoothScalingDown"):
                 config[key]=profile[key]

@@ -1,7 +1,7 @@
 name: Native runtime build and regression matrix
 on:
   push:
-    branches-ignore: [development/new3ds-device-test]
+    branches-ignore: [development/new3ds-device-test, development/hardware-black-screen-fix]
   pull_request:
   workflow_dispatch:
 permissions:

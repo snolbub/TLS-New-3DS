@@ -91,7 +91,7 @@ with tempfile.TemporaryDirectory(prefix="tls-azahar-") as work:
     cases.append(("vram_pressure.rb","vram-pressure.txt","TLS_VRAM COMPLETE", [f"TLS_VRAM_{tag} PASS" for tag in [*(f"LIVE_{i}" for i in range(6)),"DIALOGUE","DARK_WORLD","ASSET"]],False))
     if "heap_image_pressure.rb" in selected:
         cases.append(("heap_image_pressure.rb","image-heap.txt","HEAP_IMAGE COMPLETE",
-                      [f"HEAP_IMAGE {n} MiB PASS" for n in (0,16,24,32,36,40,44,48)],True))
+                      [f"HEAP_IMAGE {n} MiB PASS" for n in (0,16,24,32,36,40,44,48,52)],True))
     save_hash=None
     executed=set()
     for script,result,sentinel,expects,hires in cases:
@@ -128,7 +128,22 @@ with tempfile.TemporaryDirectory(prefix="tls-azahar-") as work:
             proc=subprocess.Popen([str(ARGS.azahar.resolve()),str(runtime)],env=env,stdout=log,stderr=subprocess.STDOUT)
             try:
                 end=time.monotonic()+ARGS.timeout
+                log_offset=0
+                log_tail=b""
                 while time.monotonic()<end and proc.poll() is None:
+                    if script=="heap_image_pressure.rb" and azahar_log.exists():
+                        # Abort promptly on bad guest memory accesses instead of
+                        # allowing a log flood and waiting for the timeout.
+                        with azahar_log.open("rb") as guest:
+                            guest.seek(log_offset)
+                            chunk=guest.read(65536)
+                            log_offset=guest.tell()
+                        sample=log_tail+chunk
+                        if b"unmapped Write" in sample or b"unmapped Read" in sample:
+                            print("HEAP_IMAGE INVALID_GUEST_MEMORY",flush=True)
+                            failed=True
+                            break
+                        log_tail=sample[-32:]
                     if res.exists() and sentinel in res.read_text(errors="replace"):break
                     time.sleep(.5)
                 text=res.read_text(errors="replace") if res.exists() else "TIMEOUT OR PROCESS EXIT\n"
@@ -153,7 +168,16 @@ with tempfile.TemporaryDirectory(prefix="tls-azahar-") as work:
                     try:proc.wait(timeout=5)
                     except subprocess.TimeoutExpired:proc.kill();proc.wait()
         if runtime_log.exists():shutil.copy(runtime_log,out/(result+".runtime.log"))
-        if azahar_log.exists():shutil.copy(azahar_log,out/(result+".emulator.log"))
+        if azahar_log.exists():
+            shutil.copy(azahar_log,out/(result+".emulator.log"))
+            if script=="heap_image_pressure.rb":
+                with azahar_log.open("rb") as guest:
+                    invalid=any(b"unmapped Write" in line or b"unmapped Read" in line for line in guest)
+                if invalid:
+                    print("HEAP_IMAGE MEMORY_SAFETY FAIL",flush=True)
+                    failed=True
+                else:
+                    print("HEAP_IMAGE MEMORY_SAFETY PASS",flush=True)
         if script in ("save_roundtrip.rb","save_restart.rb"):
             generated=base/"test/tls-generated-save.rvdata2"
             digest=hashlib.sha256(generated.read_bytes()).hexdigest() if generated.is_file() else None

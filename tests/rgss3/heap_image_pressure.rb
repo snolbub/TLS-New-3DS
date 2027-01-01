@@ -14,7 +14,15 @@ begin
       GC.start
       b=Bitmap.new("Graphics/fixture.png")
       pixel=b.get_pixel(5,5)
-      ok=b.width==384 && b.height==960 && pixel.red>190 && pixel.green<40 && pixel.blue<40
+      ok=b.width==384 && b.height==960 && pixel.red==220 && pixel.green==20 && pixel.blue==20 && pixel.alpha==255
+      # Verify the highest-pressure readback also sees a changed coordinate,
+      # without modifying the source file or allocating a full CPU surface.
+      if target==52
+        b.set_pixel(5,5,Color.new(25,170,90,255))
+        changed=b.get_pixel(5,5)
+        neighbor=b.get_pixel(6,5)
+        ok &&= changed.red==25 && changed.green==170 && changed.blue==90 && changed.alpha==255 && neighbor.red==220 && neighbor.green==20 && neighbor.blue==20
+      end
       results << "HEAP_IMAGE #{target} MiB #{ok ? 'PASS' : 'FAIL_PIXEL'}"
       b.dispose
       b=nil

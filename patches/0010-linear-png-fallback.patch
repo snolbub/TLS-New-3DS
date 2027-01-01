@@ -1,5 +1,21 @@
+diff --git a/3ds/display/gl3ds.cpp b/3ds/display/gl3ds.cpp
+index ff8c428..a4753b6 100644
+--- a/3ds/display/gl3ds.cpp
++++ b/3ds/display/gl3ds.cpp
+@@ -1199,6 +1199,11 @@ void APIENTRY pixelStorei(GLenum pname, GLint param) {
+ }
+ 
+ void APIENTRY readPixels(GLint x, GLint y, GLsizei w, GLsizei h, GLenum format, GLenum, GLvoid *pixels) {
++	// Defensive guard: callers must never read into null storage.
++	if (!pixels || w <= 0 || h <= 0) {
++		warnOnce("ReadPixels rejected null or empty destination");
++		return;
++	}
+ 	size_t bpp = (format == GL_RGBA || format == GL_BGRA) ? 4 : 3;
+ 	memset(pixels, 0, (size_t)w * (size_t)h * bpp);
+ 	auto it = st.framebuffers.find(st.framebuffer);
 diff --git a/src/display/bitmap.cpp b/src/display/bitmap.cpp
-index feeb981..2af8ac3 100644
+index feeb981..b1f3f8b 100644
 --- a/src/display/bitmap.cpp
 +++ b/src/display/bitmap.cpp
 @@ -27,6 +27,15 @@
@@ -156,3 +172,37 @@ index feeb981..2af8ac3 100644
      SDL_Surface *imgSurf = handler.surface;
  
      initFromSurface(imgSurf, hiresBitmap, hiresBitmap && hiresBitmap->isMega());
+@@ -2600,6 +2709,14 @@ void Bitmap::createSurface() const
+     if (p->surface)
+         return;
+     p->allocSurface();
++    // A failed (or incomplete) SDL surface must never be used as a
++    // readback destination. In particular, pixel storage may be null
++    // under ordinary heap pressure even if the texture itself is valid.
++    if (!p->surface || !p->surface->pixels) {
++        if (p->surface) SDL_FreeSurface(p->surface);
++        p->surface = nullptr;
++        throw Exception(Exception::SDLError, "Out of memory creating bitmap readback surface");
++    }
+     
+     p->bindFBO();
+     
+@@ -2669,8 +2786,18 @@ Color Bitmap::getPixel(int x, int y) const
+         surf = p->surface;
+     else
+     {
++#ifdef __3DS__
++        // A single-pixel query needs only four bytes, not an entire
++        // ordinary-heap copy of this texture. Preserve any already-existing
++        // CPU cache above; full-image callers still use createSurface().
++        uint8_t rgba[4] = {};
++        p->bindFBO();
++        gl.ReadPixels(x, y, 1, 1, GL_RGBA, GL_UNSIGNED_BYTE, rgba);
++        return Color(rgba[0], rgba[1], rgba[2], rgba[3]);
++#else
+         createSurface();
+         surf = p->surface;
++#endif
+     }
+     
+     uint32_t pixel = getPixelAt(surf, p->format, x, y);

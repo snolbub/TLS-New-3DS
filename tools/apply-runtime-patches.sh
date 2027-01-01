@@ -44,6 +44,11 @@ case "${2:-both}" in
     git -C "$runtime" apply "$memory"
     ;;
 esac
+if [[ "${TLS_LINEAR_PNG_FALLBACK:-0}" == 1 ]]; then
+  png="$ROOT/patches/0010-linear-png-fallback.patch"
+  git -C "$runtime" apply --check "$png"
+  git -C "$runtime" apply "$png"
+fi
 if [[ "${TLS_ADAPTIVE_LINEAR_HEAP:-0}" == 1 ]]; then
   [[ "${2:-both}" == both-mp3 ]] || { echo "Adaptive heap experiment requires both-mp3" >&2; exit 2; }
   heap="$ROOT/patches/0009-adaptive-linear-heap.patch"

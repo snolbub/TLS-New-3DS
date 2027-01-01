@@ -28,7 +28,7 @@ P.add_argument("--games-folder", action="store_true", help="Test a single named 
 P.add_argument("--transition-scaled", action="store_true", help="Exercise map transition using the scaled v10 render profile")
 P.add_argument("--timeout", type=int, default=120)
 P.add_argument("--require-native", action="store_true", help="Fail if native tile/audio capabilities fail")
-P.add_argument("--only", action="append", choices=["probe.rb","diagnostic.rb","atlas_pages.rb","save_roundtrip.rb","atlas_extended.rb","atlas_animation.rb","audio_formats.rb","audio_mp3.rb","audio_lifecycle.rb","atlas_stress.rb","audio_interruption.rb","audio_continuity.rb","text_readability.rb","asset_resolution.rb","map_transition.rb","vram_pressure.rb"], help="Run selected probes in suite order; repeat to select multiple")
+P.add_argument("--only", action="append", choices=["probe.rb","diagnostic.rb","atlas_pages.rb","save_roundtrip.rb","atlas_extended.rb","atlas_animation.rb","audio_formats.rb","audio_mp3.rb","audio_lifecycle.rb","atlas_stress.rb","audio_interruption.rb","audio_continuity.rb","text_readability.rb","asset_resolution.rb","map_transition.rb","vram_pressure.rb","heap_image_pressure.rb"], help="Run selected probes in suite order; repeat to select multiple")
 P.add_argument("--hle-dsp-fixture", action="store_true", help="Use generated non-executable DSP1 test container in isolated Azahar HLE SD only")
 ARGS = P.parse_args()
 selected=set(ARGS.only or [])
@@ -63,6 +63,8 @@ with tempfile.TemporaryDirectory(prefix="tls-azahar-") as work:
     if ARGS.hle_dsp_fixture:
         subprocess.run([sys.executable,str(ROOT/"tools/generate-hle-dsp-fixture.py"),str(base.parent/"3ds/dspfirm.cdc")],check=True)
     subprocess.run([sys.executable,str(ROOT/"tools/probe-assets.py"),str(game/"Audio/BGM")],check=True)
+    if "heap_image_pressure.rb" in selected:
+        subprocess.run([sys.executable, str(ROOT/"tools/generate-heap-probe-image.py"), str(game/"Graphics/fixture.png")], check=True)
     if "text_readability.rb" in selected:
         (game/"Fonts").mkdir()
         shutil.copyfile(ARGS.font_fixture,game/"Fonts/DejaVuSans.ttf")
@@ -87,6 +89,9 @@ with tempfile.TemporaryDirectory(prefix="tls-azahar-") as work:
                   ["TLS_ASSET_CASE PASS","TLS_ASSET_MISSING PASS","TLS_ASSET_RETRY PASS"],False))
     cases.append(("map_transition.rb","map-transition.txt","TLS_TRANSITION COMPLETE", [f"TLS_TRANSITION_{tag} PASS" for tag in ("TITLE","MAP","FADE","VIEWPORT","DARK_UI","DARK_WINDOW","RESTORE")],False))
     cases.append(("vram_pressure.rb","vram-pressure.txt","TLS_VRAM COMPLETE", [f"TLS_VRAM_{tag} PASS" for tag in [*(f"LIVE_{i}" for i in range(6)),"DIALOGUE","DARK_WORLD","ASSET"]],False))
+    if "heap_image_pressure.rb" in selected:
+        cases.append(("heap_image_pressure.rb","image-heap.txt","HEAP_IMAGE COMPLETE",
+                      [f"HEAP_IMAGE {n} MiB PASS" for n in (0,16,24,32,36,40,44,48)],True))
     save_hash=None
     executed=set()
     for script,result,sentinel,expects,hires in cases:
@@ -105,6 +110,8 @@ with tempfile.TemporaryDirectory(prefix="tls-azahar-") as work:
             profile=json.loads((ROOT/"compat/v10/mkxp.json").read_text())
             for key in ("enableHires","framebufferScalingFactor","frameSkip","smoothScaling","smoothScalingDown"):
                 config[key]=profile[key]
+        if script=="heap_image_pressure.rb":
+            config.update(framebufferScalingFactor=0.577, textureScalingFactor=1.0, frameSkip=True)
         if script=="text_readability.rb":
             config.update(fontScale=ARGS.text_font_scale,fontHinting=ARGS.text_font_hinting,smoothScaling=0,smoothScalingDown=1)
         if script=="asset_resolution.rb":

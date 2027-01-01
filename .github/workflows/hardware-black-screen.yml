@@ -1,14 +1,14 @@
-name: Intermediate heap budget sweep - emulator diagnostics
+name: Ordinary heap and linear PNG fallback - emulator diagnostics
 on:
   push:
-    branches: [development/hardware-black-screen-fix]
+    branches: [development/normal-heap-diagnostics]
     paths-ignore: ['docs/**']
   workflow_dispatch:
 permissions:
   contents: read
   actions: read
 concurrency:
-  group: tls-hardware-black-screen
+  group: tls-normal-heap-diagnostics
   cancel-in-progress: false
 jobs:
   heap_sweep:
@@ -17,10 +17,11 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        linear_mib: [52, 56]
+        linear_mib: [52]
     env:
       TLS_EXPERIMENTAL_RUNTIME: both-mp3
       TLS_ADAPTIVE_LINEAR_HEAP: '1'
+      TLS_LINEAR_PNG_FALLBACK: '1'
       TLS_LINEAR_HEAP_MIB: ${{ matrix.linear_mib }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
@@ -35,7 +36,7 @@ jobs:
         id: gate
         run: |
           set -o pipefail
-          docker run --rm --user "$(id -u):$(id -g)" -e HOME=/tmp -e GITHUB_SHA="$GITHUB_SHA" \
+          docker run --rm --user "$(id -u):$(id -g)" -e HOME=/tmp -e GITHUB_SHA="$GITHUB_SHA" -e TLS_GATE_ORDINARY_HEAP=1 \
             -v "$PWD:/workspaces/tls" -w /workspaces/tls tls-rmxp3ds:baseline \
             bash tools/test-hardware-candidate.sh upstream/rmxp3ds/runtime/build-3ds/mkxp/mkxp-z.elf build/sweep-candidate "$GITHUB_SHA" \
             2>&1 | tee build/sweep-candidate.log
@@ -86,6 +87,7 @@ jobs:
             build/*.log
             build/sweep-candidate/pressure-*/
             build/sweep-candidate/regression/
+            build/sweep-candidate/ordinary-heap/
             build/sweep-candidate/input-*/
           if-no-files-found: ignore
           retention-days: 14

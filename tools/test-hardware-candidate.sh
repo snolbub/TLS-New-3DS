@@ -6,6 +6,15 @@ root=$(cd "$(dirname "$0")/.." && pwd)
 elf=$1; out=$2; source=$3
 bash "$root/tools/package-device-test.sh" "$elf" "$out"
 cia="$out/RGSS3-New3DS-DEVICE-TEST.cia"
+# Ordinary-heap gate for the experimental heap candidates. Verify every
+# phase to the requested ceiling, including the single-pixel readback and memory-safety log.
+if [[ "${TLS_GATE_ORDINARY_HEAP:-0}" == 1 ]]; then
+  xvfb-run -a -s "-screen 0 1280x900x24" python3 "$root/tools/run-local-probe.py" \
+    --azahar /opt/tools/azahar/AppRun --runtime "$cia" --out "$out/ordinary-heap" \
+    --only heap_image_pressure.rb --heap-probe-max-mib "${TLS_HEAP_PROBE_MAX_MIB:-52}" --install-test-cia --games-folder --hle-dsp-fixture --require-native --timeout 180
+  # A passing pixel test without exercising the new decoder is insufficient.
+  grep -Eq "RGSS3 PNG: linear decoder ok \(384x960, peak work=[1-9][0-9]*, retained work=0\)" "$out/ordinary-heap/image-heap.txt.runtime.log"
+fi
 for profile in standard scaled; do
   extra=()
   if [[ "$profile" == scaled ]]; then extra+=(--transition-scaled); fi
@@ -21,15 +30,6 @@ xvfb-run -a -s "-screen 0 1280x900x24" python3 "$root/tools/run-local-probe.py" 
   --only map_transition.rb --only atlas_extended.rb --only save_roundtrip.rb --only audio_lifecycle.rb \
   --only audio_interruption.rb --only audio_continuity.rb --only asset_resolution.rb \
   --install-test-cia --games-folder --hle-dsp-fixture --require-native --timeout 120
-# Ordinary-heap gate for the experimental 52 MiB candidate. Verify every
-# phase through 52 MiB, including the single-pixel readback and memory-safety log.
-if [[ "${TLS_GATE_ORDINARY_HEAP:-0}" == 1 ]]; then
-  xvfb-run -a -s "-screen 0 1280x900x24" python3 "$root/tools/run-local-probe.py" \
-    --azahar /opt/tools/azahar/AppRun --runtime "$cia" --out "$out/ordinary-heap" \
-    --only heap_image_pressure.rb --install-test-cia --games-folder --hle-dsp-fixture --require-native --timeout 180
-  # A passing pixel test without exercising the new decoder is insufficient.
-  grep -Eq "RGSS3 PNG: linear decoder ok \(384x960, peak work=[1-9][0-9]*, retained work=0\)" "$out/ordinary-heap/image-heap.txt.runtime.log"
-fi
 for profile in hold tap; do
   xvfb-run -a -s "-screen 0 1280x900x24" bash -c '
     extra=(); [[ "$1" == tap ]] && extra+=(--short-taps)

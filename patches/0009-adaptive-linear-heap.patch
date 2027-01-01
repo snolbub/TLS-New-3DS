@@ -8,9 +8,9 @@ index 3159adf..e02b9a3 100644
  add_executable(mkxp-z ${UPSTREAM_SOURCES} ${PLATFORM_SOURCES})
 +# Preserve libctru allocator, selecting an adaptive heap split before it runs.
 +target_link_options(mkxp-z PRIVATE "-Wl,--wrap=__system_allocateHeaps")
-+set(TLS_LINEAR_HEAP_MIB "40" CACHE STRING "High-memory 3DS linear heap target (40, 48, 52, 56, or 64)")
-+if(NOT TLS_LINEAR_HEAP_MIB MATCHES "^(40|48|52|56|64)$")
-+  message(FATAL_ERROR "TLS_LINEAR_HEAP_MIB must be 40, 48, 52, 56, or 64")
++set(TLS_LINEAR_HEAP_MIB "40" CACHE STRING "High-memory 3DS linear heap target (40, 48, 50, 52, 56, or 64)")
++if(NOT TLS_LINEAR_HEAP_MIB MATCHES "^(40|48|50|52|56|64)$")
++  message(FATAL_ERROR "TLS_LINEAR_HEAP_MIB must be 40, 48, 50, 52, 56, or 64")
 +endif()
 +target_compile_definitions(mkxp-z PRIVATE TLS_LINEAR_HEAP_MIB=${TLS_LINEAR_HEAP_MIB})
  add_dependencies(mkxp-z mkxp_embedded mkxp_git_hash)
@@ -21,7 +21,7 @@ new file mode 100644
 index 0000000..101670d
 --- /dev/null
 +++ b/3ds/platform/heapbudget3ds.h
-@@ -0,0 +1,33 @@
+@@ -0,0 +1,36 @@
 +// SPDX-License-Identifier: GPL-2.0-or-later
 +#ifndef HEAPBUDGET3DS_H
 +#define HEAPBUDGET3DS_H
@@ -32,6 +32,8 @@ index 0000000..101670d
 +constexpr uint32_t ConservativeMinNormalHeap=64u*MiB;
 +constexpr uint32_t LinearTarget=48u*MiB;
 +constexpr uint32_t MinNormalHeap=56u*MiB;
++constexpr uint32_t IntermediateLinearTarget=50u*MiB;
++constexpr uint32_t IntermediateMinNormalHeap=62u*MiB;
 +constexpr uint32_t MidLinearTarget=52u*MiB;
 +constexpr uint32_t MidMinNormalHeap=60u*MiB;
 +constexpr uint32_t HighLinearTarget=56u*MiB;
@@ -47,6 +49,7 @@ index 0000000..101670d
 +    const uint64_t remaining=uint64_t(limit-used);
 +    if (requestedMiB == 40)
 +        return remaining >= uint64_t(ConservativeLinearTarget)+ConservativeMinNormalHeap ? ConservativeLinearTarget : 0;
++    if (requestedMiB == 50 && remaining >= uint64_t(IntermediateLinearTarget)+IntermediateMinNormalHeap) return IntermediateLinearTarget;
 +    if (requestedMiB == 52 && remaining >= uint64_t(MidLinearTarget)+MidMinNormalHeap) return MidLinearTarget;
 +    if (requestedMiB == 56 && remaining >= uint64_t(HighLinearTarget)+HighMinNormalHeap) return HighLinearTarget;
 +    if (requestedMiB == 64 && remaining >= uint64_t(LargeLinearTarget)+LargeMinNormalHeap)

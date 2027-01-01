@@ -17,7 +17,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        linear_mib: [52]
+        linear_mib: [50]
     env:
       TLS_EXPERIMENTAL_RUNTIME: both-mp3
       TLS_ADAPTIVE_LINEAR_HEAP: '1'
@@ -36,7 +36,7 @@ jobs:
         id: gate
         run: |
           set -o pipefail
-          docker run --rm --user "$(id -u):$(id -g)" -e HOME=/tmp -e GITHUB_SHA="$GITHUB_SHA" -e TLS_GATE_ORDINARY_HEAP=1 \
+          docker run --rm --user "$(id -u):$(id -g)" -e HOME=/tmp -e GITHUB_SHA="$GITHUB_SHA" -e TLS_GATE_ORDINARY_HEAP=1 -e TLS_HEAP_PROBE_MAX_MIB=54 \
             -v "$PWD:/workspaces/tls" -w /workspaces/tls tls-rmxp3ds:baseline \
             bash tools/test-hardware-candidate.sh upstream/rmxp3ds/runtime/build-3ds/mkxp/mkxp-z.elf build/sweep-candidate "$GITHUB_SHA" \
             2>&1 | tee build/sweep-candidate.log
@@ -45,8 +45,9 @@ jobs:
         if: always() && steps.gate.outcome != 'skipped'
         run: |
           expected=$((TLS_LINEAR_HEAP_MIB * 1048576))
-          grep -Eq "RGSS3 heap: normal=[0-9]+ linear=${expected} " build/sweep-candidate/pressure-standard/vram-pressure.txt.runtime.log
+          grep -Eq "RGSS3 heap: normal=[0-9]+ linear=${expected} " build/sweep-candidate/ordinary-heap/image-heap.txt.runtime.log
           if [[ "${{ steps.gate.outcome }}" == success ]]; then
+            grep -Eq "RGSS3 heap: normal=[0-9]+ linear=${expected} " build/sweep-candidate/pressure-standard/vram-pressure.txt.runtime.log
             grep -Eq "RGSS3 heap: normal=[0-9]+ linear=${expected} " build/sweep-candidate/pressure-scaled/vram-pressure.txt.runtime.log
           fi
       - name: Publish passing synthetic candidate for private game validation

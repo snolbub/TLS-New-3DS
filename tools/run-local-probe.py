@@ -27,6 +27,7 @@ P.add_argument("--screenshot", action="store_true", help="Capture disposable X11
 P.add_argument("--games-folder", action="store_true", help="Test a single named installation under rmxp3ds/games")
 P.add_argument("--transition-scaled", action="store_true", help="Exercise map transition using the scaled v10 render profile")
 P.add_argument("--timeout", type=int, default=120)
+P.add_argument("--heap-probe-max-mib",type=int,choices=(52,54),default=52,help="Ordinary heap probe ceiling; 54 only for the 50 MiB diagnostic candidate")
 P.add_argument("--require-native", action="store_true", help="Fail if native tile/audio capabilities fail")
 P.add_argument("--only", action="append", choices=["probe.rb","diagnostic.rb","atlas_pages.rb","save_roundtrip.rb","atlas_extended.rb","atlas_animation.rb","audio_formats.rb","audio_mp3.rb","audio_lifecycle.rb","atlas_stress.rb","audio_interruption.rb","audio_continuity.rb","text_readability.rb","asset_resolution.rb","map_transition.rb","vram_pressure.rb","heap_image_pressure.rb"], help="Run selected probes in suite order; repeat to select multiple")
 P.add_argument("--hle-dsp-fixture", action="store_true", help="Use generated non-executable DSP1 test container in isolated Azahar HLE SD only")
@@ -91,7 +92,7 @@ with tempfile.TemporaryDirectory(prefix="tls-azahar-") as work:
     cases.append(("vram_pressure.rb","vram-pressure.txt","TLS_VRAM COMPLETE", [f"TLS_VRAM_{tag} PASS" for tag in [*(f"LIVE_{i}" for i in range(6)),"DIALOGUE","DARK_WORLD","ASSET"]],False))
     if "heap_image_pressure.rb" in selected:
         cases.append(("heap_image_pressure.rb","image-heap.txt","HEAP_IMAGE COMPLETE",
-                      [f"HEAP_IMAGE {n} MiB PASS" for n in (0,16,24,32,36,40,44,48,52)],True))
+                      [f"HEAP_IMAGE {n} MiB PASS" for n in (*[0,16,24,32,36,40,44,48,52],*range(53,ARGS.heap_probe_max_mib+1))],True))
     save_hash=None
     executed=set()
     for script,result,sentinel,expects,hires in cases:
@@ -119,6 +120,12 @@ with tempfile.TemporaryDirectory(prefix="tls-azahar-") as work:
             (game/"3ds_asset_inventory.txt").write_text("Audio/BGM/tone.wav\n")
         (game/"mkxp.json").write_text(json.dumps(config))
         shutil.copy(ROOT/"tests/rgss3"/script,game/script)
+        if script=="heap_image_pressure.rb":
+            path=game/script
+            text=path.read_text()
+            marker="max_mib=52 # PROBE_MAX_MIB"
+            if text.count(marker)!=1:raise RuntimeError("Heap probe ceiling marker missing")
+            path.write_text(text.replace(marker,f"max_mib={ARGS.heap_probe_max_mib} # PROBE_MAX_MIB"))
         res=base/"test"/result
         runtime_log=base/"mkxp-stderr.txt"
         azahar_log=home/".local/share/azahar-emu/log/azahar_log.txt"

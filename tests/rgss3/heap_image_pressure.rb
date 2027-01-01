@@ -6,7 +6,8 @@ live=[]
 out="sdmc:/rmxp3ds/test/image-heap.txt"
 write=lambda { File.write(out,results.join("\n")+"\n") }
 begin
-  [0,16,24,32,36,40,44,48,52].each do |target|
+  max_mib=52 # PROBE_MAX_MIB
+  ([0,16,24,32,36,40,44,48,52]+(53..max_mib).to_a).each do |target|
     begin
       while live.size < target
         live << ("x" * (1024*1024))
@@ -19,7 +20,7 @@ begin
       ok &&= alpha_pixel.red==17 && alpha_pixel.green==123 && alpha_pixel.blue==201 && alpha_pixel.alpha==96
       # Verify the highest-pressure readback also sees a changed coordinate,
       # without modifying the source file or allocating a full CPU surface.
-      if target==52
+      if target>=52
         b.set_pixel(5,5,Color.new(25,170,90,255))
         changed=b.get_pixel(5,5)
         neighbor=b.get_pixel(6,5)

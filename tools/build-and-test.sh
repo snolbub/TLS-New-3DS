@@ -6,7 +6,7 @@ UP="$ROOT/upstream/rmxp3ds"
 bash "$ROOT/tools/bootstrap-upstream.sh"
 variant="${TLS_EXPERIMENTAL_RUNTIME:-0}"
 heap_mib="${TLS_LINEAR_HEAP_MIB:-40}"
-case "$heap_mib" in 40|48|52|56|64) ;; *) echo "Invalid linear heap budget" >&2; exit 2;; esac
+case "$heap_mib" in 40|48|50|52|56|64) ;; *) echo "Invalid linear heap budget" >&2; exit 2;; esac
 case "$variant" in
   atlas|audio|both|1|audio-ogg|both-ogg|both-mp3)
     bash "$ROOT/tools/apply-runtime-patches.sh" "$UP/runtime" "$TLS_EXPERIMENTAL_RUNTIME"
@@ -39,19 +39,23 @@ if [[ "$variant" == both-mp3 ]]; then
     "$ROOT/tests/native/ndsp_me_test.cpp" -o "$ROOT/build/ndsp_me_test"
   "$ROOT/build/ndsp_me_test" "$ROOT/build/probe/tone.wav" "$ROOT/build/probe/me.wav" "$ROOT/build/probe/invalid.wav"
 fi
+# Allow extra parallel compilation only when the runner has sufficient CPU and RAM.
+build_jobs=2
+if [[ "$(nproc)" -ge 4 ]] && awk '/MemAvailable:/ {exit ($2 < 8388608)}' /proc/meminfo; then build_jobs=4; fi
+echo "Native compile jobs: $build_jobs"
 docker build --tag tls-rmxp3ds:baseline "$UP/.devcontainer"
 run() {
-  docker run --rm --user "$(id -u):$(id -g)" -e HOME=/tmp -e TLS_LINEAR_HEAP_MIB="$heap_mib" -e TLS_ADAPTIVE_LINEAR_HEAP="${TLS_ADAPTIVE_LINEAR_HEAP:-0}" \
+  docker run --rm --user "$(id -u):$(id -g)" -e HOME=/tmp -e TLS_BUILD_JOBS="$build_jobs" -e TLS_LINEAR_HEAP_MIB="$heap_mib" -e TLS_ADAPTIVE_LINEAR_HEAP="${TLS_ADAPTIVE_LINEAR_HEAP:-0}" \
     -v "$UP:/workspaces/rmxp3ds" -v "$ROOT:/workspaces/tls" \
     -w /workspaces/rmxp3ds tls-rmxp3ds:baseline "$@"
 }
 run bash -c 'set -euo pipefail
-runtime/3ds/ruby/build.sh --jobs 2
-runtime/3ds/deps/build.sh --jobs 2
+runtime/3ds/ruby/build.sh --jobs "$TLS_BUILD_JOBS"
+runtime/3ds/deps/build.sh --jobs "$TLS_BUILD_JOBS"
 heap_args=()
 if [[ "$TLS_ADAPTIVE_LINEAR_HEAP" == 1 ]]; then heap_args=(-DTLS_LINEAR_HEAP_MIB="$TLS_LINEAR_HEAP_MIB"); fi
 cmake -S runtime/3ds -B runtime/build-3ds/mkxp -G Ninja -DCMAKE_TOOLCHAIN_FILE="$DEVKITPRO/cmake/3DS.cmake" "${heap_args[@]}"
-cmake --build runtime/build-3ds/mkxp --parallel 2'
+cmake --build runtime/build-3ds/mkxp --parallel "$TLS_BUILD_JOBS"'
 # The upstream smoke runner copies this optional profile into its fresh HOME.
 # Avoid screenshots obscured by updater popups; preserve any pre-existing
 # local upstream configuration and remove only the file we created.

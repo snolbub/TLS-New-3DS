@@ -18,7 +18,8 @@ def evaluate(text, require_down_repeat=False, require_single_taps=False):
     triggers, presses, repeats = [], [], Counter()
     released = True
     down_holds, down_repeats = [], 0
-    direction_repeats = Counter()
+    tap_repeats = Counter()
+    tap_key = None
     for line in text.splitlines():
         m = re.fullmatch(r"(\d+) press=([^ ]*) trigger=([^ ]*) repeat=([^ ]*) dir4=(\d+)", line)
         if not m:
@@ -29,13 +30,24 @@ def evaluate(text, require_down_repeat=False, require_single_taps=False):
         if repeat:
             repeats[repeat] += 1
             for key in repeat.split(","):
-                if key in DIR4: direction_repeats[key] += 1
+                if require_single_taps and key in DIR4 and key != press:
+                    errors.append("direction repeated without corresponding press: "+line)
             if repeat == "DOWN":
                 down_repeats += 1
         if press and released:
             presses.append(press)
+            tap_key = press
+            tap_repeats.clear()
             released = False
-        elif not press:
+        if press and tap_key != press:
+            errors.append("key changed without release: "+line)
+        if repeat and tap_key is not None:
+            tap_repeats.update(repeat.split(","))
+        if not press:
+            if not released and require_single_taps and tap_key in DIR4:
+                if tap_repeats[tap_key] != 1:
+                    errors.append(f"short tap {len(presses)} ({tap_key}) produced {tap_repeats[tap_key]} repeat events, expected 1")
+            tap_key = None
             if not released and presses and presses[-1] == "DOWN":
                 down_holds.append(down_repeats)
                 down_repeats = 0
@@ -46,8 +58,6 @@ def evaluate(text, require_down_repeat=False, require_single_taps=False):
         errors.append(f"trigger sequence {triggers!r}, expected {EXPECTED!r}")
     if require_down_repeat and (len(down_holds) != 2 or min(down_holds) < 2):
         errors.append("two long DOWN holds did not each produce a held repeat")
-    if require_single_taps and any(direction_repeats[k] != EXPECTED.count(k) for k in DIR4):
-        errors.append(f"short taps must produce one repeat event per press: {dict(direction_repeats)!r}")
     if presses != EXPECTED or not released:
         errors.append(f"press/release sequence {presses!r}; released={released}")
     print(f"Triggers {len(triggers)}/{len(EXPECTED)}; repeat counts {dict(repeats)}")

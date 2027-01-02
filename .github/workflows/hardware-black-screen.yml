@@ -90,5 +90,6 @@ jobs:
             build/sweep-candidate/regression/
             build/sweep-candidate/ordinary-heap/
             build/sweep-candidate/input-*/
+            build/sweep-candidate/frame-starvation/
           if-no-files-found: ignore
           retention-days: 14

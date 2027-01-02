@@ -40,6 +40,39 @@ begin
       write.call
     end
   end
+  # Keep the highest-pressure ordinary heap data alive while exercising a
+  # large source atlas well beyond a single 3DS texture. The second load
+  # detects a retained-backing leak rather than relying on one successful blit.
+  if live.size==max_mib
+    2.times do |i|
+      mega=dest=nil
+      begin
+        mega=Bitmap.new("Graphics/mega-fixture.png")
+        top=mega.get_pixel(5,5)
+        low=mega.get_pixel(5,12286)
+        opaque=mega.get_pixel(6,12286)
+        ok=mega.width==400 && mega.height==12288
+        ok &&= [top.red,top.green,top.blue,top.alpha]==[220,20,20,255]
+        ok &&= [low.red,low.green,low.blue,low.alpha]==[17,123,201,96]
+        ok &&= [opaque.red,opaque.green,opaque.blue,opaque.alpha]==[190,70,15,255]
+        dest=Bitmap.new(8,8)
+        dest.blt(1,1,mega,Rect.new(6,12286,1,1))
+        sample=dest.get_pixel(1,1)
+        ok &&= [sample.red,sample.green,sample.blue,sample.alpha]==[190,70,15,255]
+        mega.set_pixel(6,12286,Color.new(24,160,75,255))
+        changed=mega.get_pixel(6,12286)
+        ok &&= [changed.red,changed.green,changed.blue,changed.alpha]==[24,160,75,255]
+        results << "MEGA_IMAGE #{i} #{ok ? 'PASS' : 'FAIL_PIXEL'}"
+      rescue Exception=>e
+        results << "MEGA_IMAGE #{i} FAIL #{e.class}: #{e.message.to_s[0,180]}"
+      ensure
+        dest.dispose if dest && !dest.disposed?
+        mega.dispose if mega && !mega.disposed?
+        write.call
+      end
+      Graphics.update
+    end
+  end
 ensure
   live.clear
   GC.start

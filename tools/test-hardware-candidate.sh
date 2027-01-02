@@ -14,6 +14,11 @@ if [[ "${TLS_GATE_ORDINARY_HEAP:-0}" == 1 ]]; then
     --only heap_image_pressure.rb --heap-probe-max-mib "${TLS_HEAP_PROBE_MAX_MIB:-52}" --install-test-cia --games-folder --hle-dsp-fixture --require-native --timeout 180
   # A passing pixel test without exercising the new decoder is insufficient.
   grep -Eq "RGSS3 PNG: linear decoder ok \(384x960, peak work=[1-9][0-9]*, retained work=0\)" "$out/ordinary-heap/image-heap.txt.runtime.log"
+  # Verify both huge image loads took the fallback, and both allocations were released.
+  log="$out/ordinary-heap/image-heap.txt.runtime.log"
+  [[ $(grep -cF 'RGSS3 PNG: linear mega backing 400x12288 (19660800 bytes)' "$log") -eq 2 ]]
+  [[ $(grep -cF 'RGSS3 PNG: linear mega backing released (19660800 bytes)' "$log") -eq 2 ]]
+  [[ $(grep -Ec 'RGSS3 PNG: linear decoder ok \(400x12288, peak work=[1-9][0-9]*, retained work=0\)' "$log") -eq 2 ]]
 fi
 for profile in standard scaled; do
   extra=()

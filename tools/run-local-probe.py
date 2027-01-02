@@ -92,7 +92,7 @@ with tempfile.TemporaryDirectory(prefix="tls-azahar-") as work:
     cases.append(("vram_pressure.rb","vram-pressure.txt","TLS_VRAM COMPLETE", [f"TLS_VRAM_{tag} PASS" for tag in [*(f"LIVE_{i}" for i in range(6)),"DIALOGUE","DARK_WORLD","ASSET"]],False))
     if "heap_image_pressure.rb" in selected:
         cases.append(("heap_image_pressure.rb","image-heap.txt","HEAP_IMAGE COMPLETE",
-                      [f"HEAP_IMAGE {n} MiB PASS" for n in (*[0,16,24,32,36,40,44,48,52],*range(53,ARGS.heap_probe_max_mib+1))],True))
+                      [f"HEAP_IMAGE {n} MiB PASS" for n in (*[0,16,24,32,36,40,44,48,52],*range(53,ARGS.heap_probe_max_mib+1))]+["MEGA_IMAGE 0 PASS","MEGA_IMAGE 1 PASS"],True))
     save_hash=None
     executed=set()
     for script,result,sentinel,expects,hires in cases:

@@ -15,7 +15,7 @@ index ff8c428..a4753b6 100644
  	memset(pixels, 0, (size_t)w * (size_t)h * bpp);
  	auto it = st.framebuffers.find(st.framebuffer);
 diff --git a/src/display/bitmap.cpp b/src/display/bitmap.cpp
-index feeb981..14354df 100644
+index feeb981..2f48044 100644
 --- a/src/display/bitmap.cpp
 +++ b/src/display/bitmap.cpp
 @@ -27,6 +27,15 @@
@@ -34,7 +34,19 @@ index feeb981..14354df 100644
  #include <pixman.h>
  
  #ifdef __3DS__
-@@ -512,14 +521,144 @@ struct BitmapOpenHandler : FileSystem::OpenHandler
+@@ -236,6 +245,11 @@ struct BitmapPrivate
+      * kept in RAM and will throw an error if they're used in
+      * any context other than as Tilesets */
+     SDL_Surface *megaSurface;
++#ifdef __3DS__
++    // SDL_PREALLOC surfaces do not own the decoded pixel allocation.
++    void *linearMegaPixels = nullptr;
++    size_t linearMegaBytes = 0;
++#endif
+     
+     /* A cached version of the bitmap in client memory, for
+      * getPixel calls. Is invalidated any time the bitmap
+@@ -512,14 +526,152 @@ struct BitmapOpenHandler : FileSystem::OpenHandler
      gif_animation *gif;
      unsigned char *gif_data;
      size_t gif_data_size;
@@ -64,6 +76,10 @@ index feeb981..14354df 100644
 +        char error[160] = {};
 +    };
 +    static constexpr size_t pngWorkBudget = 8 * 1024 * 1024;
++    // Oversized source atlases can be backed by an existing CPU mega surface,
++    // not a single impossible GPU texture. Keep this experiment bounded.
++    static constexpr unsigned pngMaxDimension = 16384;
++    static constexpr size_t pngPixelBudget = 24 * 1024 * 1024;
 +    static constexpr size_t pngBlockHeader = 128;
 +
 +    static png_voidp pngLinearAlloc(png_structp p, png_alloc_size_t size)
@@ -110,12 +126,16 @@ index feeb981..14354df 100644
 +        ctx->info = png_create_info_struct(ctx->png);
 +        if (!ctx->info) return false;
 +        png_set_read_fn(ctx->png, ctx, pngReadLinear);
-+        const unsigned maxSize = std::min(1024u, static_cast<unsigned>(glState.caps.maxTexSize));
-+        png_set_user_limits(ctx->png, maxSize, maxSize);
++        png_set_user_limits(ctx->png, pngMaxDimension, pngMaxDimension);
 +        png_read_info(ctx->png, ctx->info);
 +        ctx->width = png_get_image_width(ctx->png, ctx->info);
 +        ctx->height = png_get_image_height(ctx->png, ctx->info);
-+        if (!ctx->width || !ctx->height || ctx->width > maxSize || ctx->height > maxSize) return false;
++        if (!ctx->width || !ctx->height || ctx->width > pngMaxDimension ||
++            ctx->height > pngMaxDimension ||
++            static_cast<size_t>(ctx->width) > pngPixelBudget / 4 / ctx->height) {
++            snprintf(ctx->error, sizeof(ctx->error), "PNG dimensions exceed bounded pixel budget");
++            return false;
++        }
 +        const int type = png_get_color_type(ctx->png, ctx->info);
 +        const int depth = png_get_bit_depth(ctx->png, ctx->info);
 +        const bool transparency = png_get_valid(ctx->png, ctx->info, PNG_INFO_tRNS) != 0;
@@ -181,7 +201,7 @@ index feeb981..14354df 100644
          if (IMG_isGIF(&ops)) {
              // Use libnsgif to initialise the gif data
              gif = new gif_animation;
-@@ -592,12 +731,41 @@ Bitmap::Bitmap(const char *filename)
+@@ -592,12 +744,41 @@ Bitmap::Bitmap(const char *filename)
      BitmapOpenHandler handler;
      try {
          shState->fileSystem().openRead(handler, filename);
@@ -224,14 +244,35 @@ index feeb981..14354df 100644
              throw Exception(Exception::SDLError, "Error loading image '%s': %s",
                              filename, SDL_GetError());
          }
-@@ -716,6 +884,19 @@ Bitmap::Bitmap(const char *filename)
+@@ -716,6 +897,40 @@ Bitmap::Bitmap(const char *filename)
          return;
      }
  
 +#if defined(__3DS__) && defined(PNG_USER_MEM_SUPPORTED)
 +    if (handler.linearPixels) {
-+        // 3DS never creates high-resolution twins. Match the regular
-+        // RGBA upload, and release the temporary buffer on every exit.
++        // Preserve the full source bitmap without creating an oversized GPU
++        // texture or duplicating its RGBA pixels onto the ordinary heap.
++        if (handler.linearWidth > glState.caps.maxTexSize || handler.linearHeight > glState.caps.maxTexSize) {
++            BitmapPrivate *priv = new BitmapPrivate(this);
++            SDL_Surface *mega = SDL_CreateRGBSurfaceWithFormatFrom(handler.linearPixels,
++                handler.linearWidth, handler.linearHeight, 32, handler.linearWidth * 4,
++                SDL_PIXELFORMAT_ABGR8888);
++            if (!mega) {
++                delete priv;
++                throw Exception(Exception::SDLError, "Cannot wrap linear mega-surface pixels: %s", SDL_GetError());
++            }
++            priv->megaSurface = mega;
++            priv->linearMegaPixels = handler.linearPixels;
++            priv->linearMegaBytes = static_cast<size_t>(handler.linearWidth) * handler.linearHeight * 4;
++            handler.linearPixels = nullptr; // now owned by BitmapPrivate / releaseResources
++            SDL_SetSurfaceBlendMode(mega, SDL_BLENDMODE_NONE);
++            p = priv;
++            p->addTaintedArea(rect());
++            fprintf(stderr, "RGSS3 PNG: linear mega backing %dx%d (%zu bytes)\n",
++                handler.linearWidth, handler.linearHeight, p->linearMegaBytes);
++            return;
++        }
++        // 3DS never creates high-resolution twins. Match the regular RGBA upload.
 +        TEXFBO tex = shState->texPool().request(handler.linearWidth, handler.linearHeight);
 +        p = new BitmapPrivate(this);
 +        p->gl = tex;
@@ -244,7 +285,7 @@ index feeb981..14354df 100644
      SDL_Surface *imgSurf = handler.surface;
  
      initFromSurface(imgSurf, hiresBitmap, hiresBitmap && hiresBitmap->isMega());
-@@ -2600,6 +2781,14 @@ void Bitmap::createSurface() const
+@@ -2600,6 +2815,14 @@ void Bitmap::createSurface() const
      if (p->surface)
          return;
      p->allocSurface();
@@ -259,7 +300,7 @@ index feeb981..14354df 100644
      
      p->bindFBO();
      
-@@ -2669,8 +2858,18 @@ Color Bitmap::getPixel(int x, int y) const
+@@ -2669,8 +2892,18 @@ Color Bitmap::getPixel(int x, int y) const
          surf = p->surface;
      else
      {
@@ -278,3 +319,17 @@ index feeb981..14354df 100644
      }
      
      uint32_t pixel = getPixelAt(surf, p->format, x, y);
+@@ -4252,6 +4485,13 @@ void Bitmap::releaseResources()
+     if (p->megaSurface)
+         SDL_FreeSurface(p->megaSurface);
+ #ifdef __3DS__
++    // Free the SDL_PREALLOC pixel owner only after releasing the wrapper.
++    if (p->linearMegaPixels) {
++        linearFree(p->linearMegaPixels);
++        fprintf(stderr, "RGSS3 PNG: linear mega backing released (%zu bytes)\n", p->linearMegaBytes);
++        p->linearMegaPixels = nullptr;
++        p->linearMegaBytes = 0;
++    }
+     // mkxp-z-3ds: the CPU copy made by getPixel/setPixel (p->surface) is freed in addition to the
+     // texture, not instead of it: upstream leaked the texture of every bitmap read with get_pixel
+     // (2 MB of linear memory for a 640x480 snapshot on the 3DS).

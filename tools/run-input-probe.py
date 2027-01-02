@@ -81,6 +81,11 @@ p=None;d=None
 try:
  d=xlib.XOpenDisplay(env['DISPLAY'].encode())
  if not d:raise RuntimeError('display unavailable')
+ # The test uses a dedicated X server. Disable X11 host auto-repeat so
+ # the emulated game's own held-button repeat is the only repeat source.
+ xlib.XAutoRepeatOff.argtypes=[D]
+ xlib.XAutoRepeatOff(d)
+ xlib.XFlush(d)
  runtime=args.runtime.resolve()
  if args.install_test_cia:
   runtime=install_test_cia(args.azahar,runtime,home,out,env)

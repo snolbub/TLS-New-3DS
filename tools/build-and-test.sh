@@ -32,6 +32,11 @@ if [[ "$variant" == atlas || "$variant" == both || "$variant" == 1 || "$variant"
   c++ -std=c++14 -Wall -Wextra -Werror -fsanitize=undefined -I"$UP/runtime/3ds/display" "$ROOT/tests/native/vxanimate_test.cpp" -o "$ROOT/build/vxanimate_test"
   "$ROOT/build/vxanimate_test"
 fi
+if [[ "$variant" != 0 ]]; then
+  c++ -std=c++14 -Wall -Wextra -Werror -fsanitize=undefined -fno-sanitize-recover=all \
+    -I"$UP/runtime/src/display" "$ROOT/tests/native/frameskipbudget3ds_test.cpp" -o "$ROOT/build/frameskipbudget3ds_test"
+  "$ROOT/build/frameskipbudget3ds_test"
+fi
 if [[ "$variant" == both-mp3 ]]; then
   ffmpeg -hide_banner -loglevel error -y -i "$ROOT/build/probe/tone.wav" -c:a libmp3lame "$ROOT/build/probe/tone.mp3"
   c++ -std=c++14 -Wall -Wextra -Werror -fsanitize=undefined -fno-sanitize-recover=all \

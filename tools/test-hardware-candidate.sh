@@ -20,6 +20,9 @@ if [[ "${TLS_GATE_ORDINARY_HEAP:-0}" == 1 ]]; then
   [[ $(grep -cF 'RGSS3 PNG: linear mega backing released (19660800 bytes)' "$log") -eq 2 ]]
   [[ $(grep -Ec 'RGSS3 PNG: linear decoder ok \(400x12288, peak work=[1-9][0-9]*, retained work=0\)' "$log") -eq 2 ]]
 fi
+xvfb-run -a -s "-screen 0 1280x900x24" python3 "$root/tools/run-local-probe.py" \
+  --azahar /opt/tools/azahar/AppRun --runtime "$cia" --out "$out/frame-starvation" \
+  --only frame_skip_overload.rb --install-test-cia --games-folder --hle-dsp-fixture --require-native --screenshot --timeout 120
 for profile in standard scaled; do
   extra=()
   if [[ "$profile" == scaled ]]; then extra+=(--transition-scaled); fi

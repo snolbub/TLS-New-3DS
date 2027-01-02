@@ -1,0 +1,118 @@
+diff --git a/3ds/display/gl3ds.cpp b/3ds/display/gl3ds.cpp
+index ff8c428..3da97b3 100644
+--- a/3ds/display/gl3ds.cpp
++++ b/3ds/display/gl3ds.cpp
+@@ -1328,6 +1328,18 @@ void APIENTRY texImage2D(GLenum, GLint, GLint, GLsizei w, GLsizei h, GLint, GLen
+ 		t->pw = pow2(w), t->ph = pow2(h);
+ 		if (!allocLinear(&t->tex, t->pw, t->ph)) {
+ 			warnOnce("out of linear memory for textures");
++			// A bounded inventory helps distinguish exhaustion by live GL
++			// textures from CPU mega surfaces and fragmentation. No assets logged.
++			static unsigned failuresLogged = 0;
++			if (failuresLogged < 8) {
++				++failuresLogged;
++				unsigned lin = 0, vram = 0, count = 0, dead = 0;
++				gl3dsTextureStats(&lin, &vram, &count, &dead);
++				fprintf(stderr, "RGSS3 tex alloc failed: logical=%dx%d padded=%ux%u requested=%lu linear_free=%lu vram_free=%lu live_linear_kib=%u live_vram_kib=%u live_count=%u dead_kib=%u\n",
++					(int)w, (int)h, (unsigned)t->pw, (unsigned)t->ph,
++					(unsigned long)t->pw * t->ph * 4, (unsigned long)linearSpaceFree(),
++					(unsigned long)vramSpaceFree(), lin, vram, count, dead);
++			}
+ 			return;
+ 		}
+ 		t->allocated = true;
+diff --git a/src/display/frameskipbudget3ds.h b/src/display/frameskipbudget3ds.h
+new file mode 100644
+index 0000000..43cd2ac
+--- /dev/null
++++ b/src/display/frameskipbudget3ds.h
+@@ -0,0 +1,29 @@
++// SPDX-License-Identifier: GPL-2.0-or-later
++#ifndef TLS_FRAME_SKIP_BUDGET_3DS_H
++#define TLS_FRAME_SKIP_BUDGET_3DS_H
++namespace FrameSkipBudget3DS {
++class Budget {
++    unsigned skipped = 0;
++    bool forcedFrame = false;
++public:
++    static constexpr unsigned maxConsecutive = 2;
++    bool shouldSkip(bool enabled, bool late) {
++        forcedFrame = false;
++        if (!enabled || !late) {
++            skipped = 0;
++            return false;
++        }
++        if (skipped < maxConsecutive) {
++            ++skipped;
++            return true;
++        }
++        // Persistent CPU overload must slow down simulation rather than
++        // hiding every frame indefinitely. Drop the obsolete timing debt.
++        skipped = 0;
++        forcedFrame = true;
++        return false;
++    }
++    bool forced() const { return forcedFrame; }
++};
++}
++#endif
+diff --git a/src/display/graphics.cpp b/src/display/graphics.cpp
+index 68d7679..af6c418 100644
+--- a/src/display/graphics.cpp
++++ b/src/display/graphics.cpp
+@@ -26,6 +26,8 @@
+ #else
+ #include "gl3ds.h"
+ #include "frameprofile.h" // mkxp-z-3ds: present path timing
++#include "frameskipbudget3ds.h"
++#include <cstdio>
+ #endif
+ #include "audio.h"
+ #include "binding.h"
+@@ -876,6 +878,10 @@ struct GraphicsPrivate {
+     
+     // Can be set from Ruby. Takes priority over config setting.
+     bool useFrameSkip;
++#ifdef __3DS__
++    FrameSkipBudget3DS::Budget frameSkipBudget;
++    unsigned forcedPresentLogs = 0;
++#endif
+     
+     bool frozen;
+     TEXFBO frozenScene;
+@@ -1308,6 +1314,18 @@ void Graphics::update(bool checkForShutdown) {
+     if (p->frozen)
+         return;
+     
++#ifdef __3DS__
++    const bool late = p->fpsLimiter.frameSkipRequired();
++    if (p->frameSkipBudget.shouldSkip(p->useFrameSkip, late)) {
++        p->fpsLimiter.delay();
++        ++p->frameCount;
++        p->threadData->ethread->notifyFrame();
++        return;
++    }
++    // No permanent catch-up debt: force a render after at most two skips.
++    if (late)
++        p->fpsLimiter.resetFrameAdjust();
++#else
+     if (p->fpsLimiter.frameSkipRequired()) {
+         if (p->useFrameSkip) {
+             /* Skip frame */
+@@ -1322,8 +1340,16 @@ void Graphics::update(bool checkForShutdown) {
+         }
+     }
+     
++#endif
+     p->checkResize();
+     p->redrawScreen();
++#ifdef __3DS__
++    // This marker is after redrawScreen's actual swapGLBuffer/gl3dsPresent.
++    if (p->frameSkipBudget.forced() && p->forcedPresentLogs < 8) {
++        ++p->forcedPresentLogs;
++        std::fprintf(stderr, "RGSS3 frame skip cap: forced present\n");
++    }
++#endif
+ }
+ 
+ void Graphics::freeze() {

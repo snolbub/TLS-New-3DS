@@ -29,7 +29,7 @@ P.add_argument("--transition-scaled", action="store_true", help="Exercise map tr
 P.add_argument("--timeout", type=int, default=120)
 P.add_argument("--heap-probe-max-mib",type=int,choices=(52,54),default=52,help="Ordinary heap probe ceiling; 54 only for the 50 MiB diagnostic candidate")
 P.add_argument("--require-native", action="store_true", help="Fail if native tile/audio capabilities fail")
-P.add_argument("--only", action="append", choices=["probe.rb","diagnostic.rb","atlas_pages.rb","save_roundtrip.rb","atlas_extended.rb","atlas_animation.rb","audio_formats.rb","audio_mp3.rb","audio_lifecycle.rb","atlas_stress.rb","audio_interruption.rb","audio_continuity.rb","text_readability.rb","asset_resolution.rb","map_transition.rb","vram_pressure.rb","heap_image_pressure.rb"], help="Run selected probes in suite order; repeat to select multiple")
+P.add_argument("--only", action="append", choices=["probe.rb","diagnostic.rb","atlas_pages.rb","save_roundtrip.rb","atlas_extended.rb","atlas_animation.rb","audio_formats.rb","audio_mp3.rb","audio_lifecycle.rb","atlas_stress.rb","audio_interruption.rb","audio_continuity.rb","text_readability.rb","asset_resolution.rb","map_transition.rb","vram_pressure.rb","heap_image_pressure.rb","frame_skip_overload.rb"], help="Run selected probes in suite order; repeat to select multiple")
 P.add_argument("--hle-dsp-fixture", action="store_true", help="Use generated non-executable DSP1 test container in isolated Azahar HLE SD only")
 ARGS = P.parse_args()
 selected=set(ARGS.only or [])
@@ -93,6 +93,8 @@ with tempfile.TemporaryDirectory(prefix="tls-azahar-") as work:
     if "heap_image_pressure.rb" in selected:
         cases.append(("heap_image_pressure.rb","image-heap.txt","HEAP_IMAGE COMPLETE",
                       [f"HEAP_IMAGE {n} MiB PASS" for n in (*[0,16,24,32,36,40,44,48,52],*range(53,ARGS.heap_probe_max_mib+1))]+["MEGA_IMAGE 0 PASS","MEGA_IMAGE 1 PASS"],True))
+    if "frame_skip_overload.rb" in selected:
+        cases.append(("frame_skip_overload.rb","frame-starvation.txt","TLS_FRAME_STARVATION COMPLETE",["TLS_FRAME_STARVATION PIXELS PASS"],False))
     save_hash=None
     executed=set()
     for script,result,sentinel,expects,hires in cases:
@@ -113,6 +115,9 @@ with tempfile.TemporaryDirectory(prefix="tls-azahar-") as work:
                 config[key]=profile[key]
         if script=="heap_image_pressure.rb":
             config.update(framebufferScalingFactor=0.577, textureScalingFactor=1.0, frameSkip=True)
+        if script=="frame_skip_overload.rb":
+            # Explicitly exercise the optional native frame skip path despite the safe v10 default.
+            config.update(frameSkip=True, enableHires=True, framebufferScalingFactor=0.577)
         if script=="text_readability.rb":
             config.update(fontScale=ARGS.text_font_scale,fontHinting=ARGS.text_font_hinting,smoothScaling=0,smoothScalingDown=1)
         if script=="asset_resolution.rb":
@@ -175,9 +180,16 @@ with tempfile.TemporaryDirectory(prefix="tls-azahar-") as work:
                     try:proc.wait(timeout=5)
                     except subprocess.TimeoutExpired:proc.kill();proc.wait()
         if runtime_log.exists():shutil.copy(runtime_log,out/(result+".runtime.log"))
+        if script=="frame_skip_overload.rb":
+            native_log=runtime_log.read_text(errors="replace") if runtime_log.exists() else ""
+            if "RGSS3 frame skip cap: forced present" not in native_log:
+                print("TLS_FRAME_STARVATION NATIVE_PRESENT FAIL",flush=True)
+                failed=True
+            else:
+                print("TLS_FRAME_STARVATION NATIVE_PRESENT PASS",flush=True)
         if azahar_log.exists():
             shutil.copy(azahar_log,out/(result+".emulator.log"))
-            if script=="heap_image_pressure.rb":
+            if script in ("heap_image_pressure.rb","frame_skip_overload.rb"):
                 with azahar_log.open("rb") as guest:
                     invalid=any(b"unmapped Write" in line or b"unmapped Read" in line for line in guest)
                 if invalid:

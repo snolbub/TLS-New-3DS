@@ -55,4 +55,7 @@ if [[ "${TLS_ADAPTIVE_LINEAR_HEAP:-0}" == 1 ]]; then
   git -C "$runtime" apply --check "$heap"
   git -C "$runtime" apply "$heap"
 fi
+presentation="$ROOT/patches/0011-bounded-frame-skip-and-texture-diagnostics.patch"
+git -C "$runtime" apply --check "$presentation"
+git -C "$runtime" apply "$presentation"
 echo "Experimental source applied; build and test before distributing."
